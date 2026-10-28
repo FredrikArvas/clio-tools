@@ -59,6 +59,8 @@ logging.basicConfig(
     handlers=[logging.StreamHandler(stream=open(sys.stdout.fileno(), mode="w",
                                                 encoding="utf-8", closefd=False))],
 )
+# httpx loggar varje Odoo-anrop på INFO (tiotusentals rader per synk) — bara varningar och fel
+logging.getLogger("httpx").setLevel(logging.WARNING)
 logger = logging.getLogger("clio-vigil")
 
 # ---------------------------------------------------------------------------

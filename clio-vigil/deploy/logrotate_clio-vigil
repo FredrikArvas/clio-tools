@@ -1,0 +1,19 @@
+# logrotate för clio-vigil — installeras som /etc/logrotate.d/clio-vigil.
+# systemd skriver loggarna med StandardOutput=append: (ägare root), så filen hålls öppen
+# och kan inte bytas: copytruncate. Katalogen ~/logs ägs av clioadmin, därför su root root.
+# Daglig rotation, 7 dagar sparas. maxsize 500M fångar skenande loggar mellan rotationerna
+# (gäller bara om logrotate körs oftare än dagligen).
+# Installera: sudo install -o root -g root -m 644 deploy/logrotate_clio-vigil /etc/logrotate.d/clio-vigil
+# Kontroll:   sudo logrotate -d /etc/logrotate.d/clio-vigil
+
+/home/clioadmin/logs/clio-vigil*.log {
+    daily
+    rotate 7
+    maxsize 500M
+    compress
+    delaycompress
+    copytruncate
+    missingok
+    notifempty
+    su root root
+}
