@@ -28,7 +28,7 @@ Odoo-modulen ligger separat: `C:\Users\fredr\git\clio-odoo-addons-passage\clio_l
 | `match_bokid.py` | Matcha böcker mellan datakällor på bokID |
 | `prepare_import.py` | Förbered importfil (normalisering, deduplicering) |
 | `build_library_excel.py` | Exportera bibliotek → Excel |
-| `taste_recommender.py` | Rekommendationsmotor baserad på betyg |
+| `taste_recommender.py` | Rekommendationsmotor — tillhör clio-reco (separat projekt) |
 | `setup_credentials.py` | Engångsskript: spara Notion-token i .env |
 | `check_deps.py` | Kontrollera beroenden |
 
@@ -47,7 +47,7 @@ GOOGLE_BOOKS_API_KEY=...
 ## Datakällor (Dropbox)
 
 Rådata och exporter ligger i `Dropbox/projekt/Clio-projekt/Clio-Library/`:
-- GoodReads-exporter: `*GoodReads*.xlsx`, `clio_reco_goodreads*.csv`
+- GoodReads-exporter: `*GoodReads*.xlsx` (clio_reco_goodreads*.csv hör till clio-reco)
 - Bokregister: `arvas_books_v3.json`, `bokregister_fysiska.csv`
 - Runeberg: `Runebergfiles.zip`
 
