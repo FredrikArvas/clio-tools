@@ -2,6 +2,8 @@
 
 Text-till-tal: konverterar `.txt`, `.md` och `.docx`-filer till MP3. Stöder tre motorer med olika avvägning mellan kostnad och kvalitet.
 
+Dropbox-mappen på servern ligger på: /mnt/wde2/Dropbox
+
 ## Körning
 
 ```powershell
