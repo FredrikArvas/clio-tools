@@ -897,7 +897,6 @@ def main():
     if args.classify_uap or args.full:
         import sys as _sys, os as _os
         from pathlib import Path as _Path
-        _sys.path.insert(0, str(_Path(__file__).parent.parent / "clio-uap"))
         _sys.path.insert(0, str(_Path(__file__).parent.parent))
         from classifiers.uap_pipeline import run_uap_classifier
         # Samma uap-anslutning som resten av körningen. Tidigare kopplades här upp
@@ -905,8 +904,9 @@ def main():
         if _odoo_env or args.dry_run:
             counts = run_uap_classifier(conn, _odoo_env, max_items=args.max, dry_run=args.dry_run)
             logger.info(
-                f"UAP-klassificering: {counts['classified']} klassificerade, "
-                f"{counts['imported']} importerade till Odoo"
+                f"UAP-klassificering: {counts['classified']} poster klara, "
+                f"{counts['imported']} encounters till Odoo "
+                f"({counts['multi']} poster med flera), {counts['deferred']} väntar"
             )
         else:
             logger.error("UAP-klassificering hoppas över — ingen Odoo-anslutning (objekten ligger kvar i queued)")
