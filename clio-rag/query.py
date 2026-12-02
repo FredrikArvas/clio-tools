@@ -22,16 +22,19 @@ import json
 import sys
 
 import anthropic
+import ollama as _ollama
 from dotenv import load_dotenv
 from pathlib import Path
 from qdrant_client.models import Filter, FieldCondition, MatchValue
 
 import config
 from config import (
-    COLLECTION_NAME, NCC_COLLECTION_NAME, LLM_MODEL,
+    COLLECTION_NAME, NCC_COLLECTION_NAME, LLM_MODEL, OLLAMA_HOST,
     get_qdrant_client, is_local_available,
 )
 from embedder import embed
+
+LOCAL_LLM_MODEL = "qwen2.5:14b"
 
 _here = Path(__file__).parent
 load_dotenv(_here / ".env", override=True) or load_dotenv(_here.parent / ".env", override=True)
@@ -65,6 +68,15 @@ Svara baserat på passagerna. Ange källhänvisning [Dokumentnamn] efter varje p
 Om informationen inte finns, säg det tydligt och föreslå vilken typ av dokument som skulle behövas.
 Du har även tillgång till konversationshistorik — använd den för att förstå kontext och följdfrågor.
 Om en bilaga bifogas, prioritera informationen i bilagan framför RAG-passagerna.
+Svara på svenska om inte frågan ställs på annat språk.
+"""
+
+SYSTEM_PROMPT_BIBLE = """\
+Du är en hjälpsam bibelassistent som svarar på frågor om Bibeln (1917 års svenska översättning).
+Du får relevanta textpassager från Bibeln och en fråga.
+Svara på frågan baserat enbart på de givna passagerna.
+Ange alltid källhänvisning i formatet [Bok kapitel:vers] direkt efter varje påstående.
+Om ett ämne inte nämns i passagerna, säg det tydligt.
 Svara på svenska om inte frågan ställs på annat språk.
 """
 
@@ -172,6 +184,35 @@ def ask_claude(
     return message.content[0].text
 
 
+def ask_ollama(
+    question: str,
+    context: str,
+    is_ncc: bool = False,
+    is_bible: bool = False,
+    is_project: bool = False,
+) -> str:
+    """Skickar fråga + kontext till lokal Ollama-modell (qwen2.5:14b)."""
+    if is_bible:
+        system = SYSTEM_PROMPT_BIBLE
+    elif is_project:
+        system = SYSTEM_PROMPT_PROJECT
+    elif is_ncc:
+        system = SYSTEM_PROMPT_NCC
+    else:
+        system = SYSTEM_PROMPT_BOOKS
+
+    user_content = f"Textpassager:\n\n{context}\n\n---\n\nFråga: {question}"
+    client = _ollama.Client(host=OLLAMA_HOST)
+    resp = client.chat(
+        model=LOCAL_LLM_MODEL,
+        messages=[
+            {"role": "system", "content": system},
+            {"role": "user", "content": user_content},
+        ],
+    )
+    return resp["message"]["content"]
+
+
 def print_sources(hits: list, is_ncc: bool = False) -> None:
     print("\n--- Källor ---")
     for hit in hits:
@@ -218,6 +259,7 @@ def main() -> None:
     parser.add_argument("--no-source",       action="store_true", help="Visa inte källförteckning")
     parser.add_argument("--history",         help="JSON-sträng med konversationshistorik")
     parser.add_argument("--attachment-text", help="Extraherad text från bifogad fil")
+    parser.add_argument("--local",           action="store_true", help=f"Använd lokal Ollama-modell ({LOCAL_LLM_MODEL}) istället för Claude")
     args = parser.parse_args()
 
     question = args.q.strip()
@@ -234,7 +276,8 @@ def main() -> None:
         collection = COLLECTION_NAME
 
     is_ncc     = collection == NCC_COLLECTION_NAME
-    is_project = not is_ncc and collection != COLLECTION_NAME
+    is_bible   = collection == config.BIBLE_COLLECTION_NAME
+    is_project = not is_ncc and not is_bible and collection != COLLECTION_NAME
 
     # Parsa historik
     history: list[dict] | None = None
@@ -260,14 +303,18 @@ def main() -> None:
         sys.exit(0)
 
     context = format_context(hits, is_ncc=is_ncc)
-    answer  = ask_claude(
-        question,
-        context,
-        is_ncc=is_ncc,
-        history=history,
-        attachment_text=args.attachment_text,
-        is_project=is_project,
-    )
+    if args.local:
+        print(f"LLM: {LOCAL_LLM_MODEL} (lokal)")
+        answer = ask_ollama(question, context, is_ncc=is_ncc, is_bible=is_bible, is_project=is_project)
+    else:
+        answer = ask_claude(
+            question,
+            context,
+            is_ncc=is_ncc,
+            history=history,
+            attachment_text=args.attachment_text,
+            is_project=is_project,
+        )
 
     print(f"\n{answer}")
 
