@@ -341,6 +341,28 @@ def crossref_lookup(doi: str, get: Callable | None = None) -> dict | None:
     return crossref._normalize(item)
 
 
+def _raw_hit_from_find(item: dict, dois: set, urls: set, crossref_get=None) -> tuple[dict | None, str | None]:
+    """Råträff för ett webbfynd via DOI (CrossRef) eller URL. (None, skäl) om fyndet inte kan användas."""
+    doi = sm.normalize_doi(item.get("doi")) if isinstance(item.get("doi"), str) else None
+    url = str(item.get("url") or "").strip()
+    if doi:
+        if doi in dois:
+            return None, "DOI finns redan i underlaget"
+        raw = crossref_lookup(doi, crossref_get)
+        if not raw:
+            return None, "DOI:n gick inte att slå upp i CrossRef"
+        raw["database"] = "crossref"
+        return raw, None
+    if not url.startswith(("http://", "https://")):
+        return None, "varken DOI eller URL"
+    if url.rstrip("/") in urls:
+        return None, "URL:en finns redan i underlaget"
+    title = " ".join(str(item.get("title") or "").split())[:MAX_TITLE_CHARS]
+    if not title:
+        return None, "titel saknas"
+    return {"title": title, "database": "webb", "external_id": url, "url": url, "source_type": "webb"}, None
+
+
 def web_sources(finds: list, existing: list[dict], level: str, crossref_get=None,
                 current_year: int | None = None) -> tuple[list[dict], list[dict]]:
     """Webbfynd → källor. Returnerar (nya källor utan n, avvisade fynd med skäl)."""
@@ -356,28 +378,9 @@ def web_sources(finds: list, existing: list[dict], level: str, crossref_get=None
         if role not in sm.ROLES or role == sm.ROLE_MISMATCH or not why:
             rejected.append({"find": item, "reason": "roll eller motivering saknas eller är felträff"})
             continue
-        doi = sm.normalize_doi(item.get("doi")) if isinstance(item.get("doi"), str) else None
-        url = str(item.get("url") or "").strip()
-        if doi:
-            if doi in dois:
-                rejected.append({"find": item, "reason": "DOI finns redan i underlaget"})
-                continue
-            raw = crossref_lookup(doi, crossref_get)
-            if not raw:
-                rejected.append({"find": item, "reason": "DOI:n gick inte att slå upp i CrossRef"})
-                continue
-            raw["database"] = "crossref"
-        elif url.startswith(("http://", "https://")):
-            if url.rstrip("/") in urls:
-                rejected.append({"find": item, "reason": "URL:en finns redan i underlaget"})
-                continue
-            title = " ".join(str(item.get("title") or "").split())[:MAX_TITLE_CHARS]
-            if not title:
-                rejected.append({"find": item, "reason": "titel saknas"})
-                continue
-            raw = {"title": title, "database": "webb", "external_id": url, "url": url, "source_type": "webb"}
-        else:
-            rejected.append({"find": item, "reason": "varken DOI eller URL"})
+        raw, reason = _raw_hit_from_find(item, dois, urls, crossref_get)
+        if raw is None:
+            rejected.append({"find": item, "reason": reason})
             continue
         try:
             src = sm.from_raw_hit(raw)
@@ -413,30 +416,9 @@ def collect(run_dir: Path, protocol: dict, runner: Callable = run_claude, search
 
     system, user = build_prompt(protocol, level, kept, prompts)
     result = CollectResult("error")
-    verdicts = finds = None
-    prompt = user
-    for attempt in (1, 2):
-        reply = runner(ROLE, prompt, MODEL_COLLECTOR, run_dir, system_prompt=system,
-                       max_turns=MAX_TURNS_BY_LEVEL[level])
-        result.calls.append((f"S1_collect/{attempt}", reply))
-        (run_dir / RESPONSE_FILE.format(attempt=attempt)).write_text(reply.text or "", encoding="utf-8")
-        if reply.status == STATUS_LIMIT:
-            return _fail(result, "limit", f"prenumerationsgräns: {reply.message}")
-        if not reply.is_ok:
-            return _fail(result, "error", f"insamlarmodellen: {reply.message}")
-        try:
-            verdicts, finds = parse_reply(reply.text)
-            # Prövas på kopior: ett ogiltigt svar får inte ändra källorna.
-            with _quiet(relevance_filter.logger):
-                relevance_filter.apply_verdicts(json.loads(json.dumps(kept)), verdicts)
-            break
-        except relevance_filter.RelevanceError as exc:
-            log.warning("[S1] relevanssvar %d ogiltigt: %s", attempt, exc)
-            verdicts = None
-            prompt = user + "\n\n" + prompts["retry_task"].format(
-                problems="\n".join(f"- {p}" for p in exc.problems))
+    verdicts, finds = _ask_collector(run_dir, level, kept, (system, user), prompts, runner, result)
     if verdicts is None:
-        return _fail(result, "error", "insamlarmodellens svar var ogiltigt två gånger")
+        return result
 
     relevant, mismatches = relevance_filter.apply_verdicts(kept, verdicts)
     relevant, beyond = cap_after_verdicts(relevant, level)
@@ -461,12 +443,47 @@ def collect(run_dir: Path, protocol: dict, runner: Callable = run_claude, search
                      "candidates": len(kept), "beyond_cap": len(beyond),
                      "web_rejected": len(rejected), "mismatches": len(mismatches),
                      "read_levels": dict(Counter(s["read_level"] for s in sources))}
-    result.message = (f"{len(kept)} kandidater bedömda: {len(sources)} källor ({len(web)} webbfynd), "
-                      f"{len(mismatches)} felträffar, {len(beyond)} relevanta över taket; "
-                      f"{len(dropped)} bortsorterade på likhet")
-    if kept and all(s["relevance"].get("similarity") is None for s in kept):
-        result.message += "; OBS: ingen likhetssållning, inbäddningen gick inte att köra"
+    result.message = _summary_message(kept, sources, web, mismatches, beyond, dropped)
     return result
+
+
+def _summary_message(kept, sources, web, mismatches, beyond, dropped) -> str:
+    message = (f"{len(kept)} kandidater bedömda: {len(sources)} källor ({len(web)} webbfynd), "
+               f"{len(mismatches)} felträffar, {len(beyond)} relevanta över taket; "
+               f"{len(dropped)} bortsorterade på likhet")
+    if kept and all(s["relevance"].get("similarity") is None for s in kept):
+        message += "; OBS: ingen likhetssållning, inbäddningen gick inte att köra"
+    return message
+
+
+def _ask_collector(run_dir: Path, level: str, kept: list[dict], prompt_pair: tuple[str, str], prompts: dict,
+                   runner: Callable, result: CollectResult) -> tuple[list | None, list | None]:
+    """Frågar insamlarmodellen, högst två försök. (None, None) om det misslyckas; `result` får då status och skäl."""
+    system, user = prompt_pair
+    prompt = user
+    for attempt in (1, 2):
+        reply = runner(ROLE, prompt, MODEL_COLLECTOR, run_dir, system_prompt=system,
+                       max_turns=MAX_TURNS_BY_LEVEL[level])
+        result.calls.append((f"S1_collect/{attempt}", reply))
+        (run_dir / RESPONSE_FILE.format(attempt=attempt)).write_text(reply.text or "", encoding="utf-8")
+        if reply.status == STATUS_LIMIT:
+            _fail(result, "limit", f"prenumerationsgräns: {reply.message}")
+            return None, None
+        if not reply.is_ok:
+            _fail(result, "error", f"insamlarmodellen: {reply.message}")
+            return None, None
+        try:
+            verdicts, finds = parse_reply(reply.text)
+            # Prövas på kopior: ett ogiltigt svar får inte ändra källorna.
+            with _quiet(relevance_filter.logger):
+                relevance_filter.apply_verdicts(json.loads(json.dumps(kept)), verdicts)
+            return verdicts, finds
+        except relevance_filter.RelevanceError as exc:
+            log.warning("[S1] relevanssvar %d ogiltigt: %s", attempt, exc)
+            prompt = user + "\n\n" + prompts["retry_task"].format(
+                problems="\n".join(f"- {p}" for p in exc.problems))
+    _fail(result, "error", "insamlarmodellens svar var ogiltigt två gånger")
+    return None, None
 
 
 class _quiet:
