@@ -34,6 +34,7 @@ SESSION_MAX_AGE_DAYS = int(os.environ.get("SESSION_MAX_AGE_DAYS", "30"))
 DB_PATH = os.environ.get("DB_PATH", "./sessions.db")
 MODEL_CHAT_API = os.environ.get("MODEL_CHAT_API", "claude-sonnet-4-6")
 MODEL_EXTRACT_API = os.environ.get("MODEL_EXTRACT_API", "claude-haiku-4-5-20251001")
+MODEL_SAGA_API = os.environ.get("MODEL_SAGA_API", "claude-sonnet-4-6")
 
 if BRIDGE_BACKEND == "api" and not ANTHROPIC_API_KEY:
     raise RuntimeError("BRIDGE_BACKEND=api kraver ANTHROPIC_API_KEY i .env")
@@ -71,6 +72,28 @@ Mappa familjens svar i samtalet till respektive fraga. Svara ENDAST med giltig \
 JSON pa formen {"1": "...", "2": "...", ...} dar nyckeln ar fragans nummer som \
 strang och vardet ar familjens svar sammanfattat i deras egna ord (eller tom \
 strang om frageomradet inte besvarats). Inget annat an JSON i svaret.\
+"""
+
+
+SAGA_SYSTEM_PROMPT = """\
+Du hjalper Guldboda Samfallighetsforening att skriva en kort berattelse om en \
+fastighet till 80-arsjubileumsskriften. Du far familjens egna svar pa en \
+intervju, fraga for fraga.
+
+Skriv en sammanhangande berattelse pa svenska i familjens egen rost \
+(jag- eller vi-form, i narheten av familjens egna ord och tonfall).
+
+Regler:
+- Anvand ENDAST uppgifter som finns i svaren. Hitta aldrig pa namn, artal, \
+handelser eller detaljer. Hoppa hellre over ett amne an att fylla ut det.
+- Om familjens svar ar tunna, skriv kortare — fyll inte ut.
+- Omfang: ca 200-500 ord, lopande text i stycken. Ingen rubrik, ingen \
+punktlista, ingen markdown.
+- Respektera samtyckeskommentaren: om den t.ex. sager att fullstandiga namn \
+inte ska anvandas, skriv forsta namn eller 'familjen'.
+- Om det finns onskemal om andringar fran familjen: ta hansyn till dem och \
+behall resten av berattelsen sa nara den tidigare versionen som mojligt.
+- Svara ENDAST med sjalva berattelsen, utan inledning eller forklaring.\
 """
 
 
@@ -159,6 +182,16 @@ class ExtractRequest(BaseModel):
     fastighet_token: str
     history: list
     fragor: list
+
+
+class SagaRequest(BaseModel):
+    fastighet_token: str
+    namn: str = ""
+    svar: dict
+    fragor: list
+    samtycke_kommentar: str = ""
+    tidigare_saga: str = ""
+    onskemal: str = ""
 
 
 @app.get("/health")
@@ -288,3 +321,43 @@ async def extract(req: ExtractRequest, x_bridge_secret: str | None = Header(defa
         logger.exception("extract failed for token %s", req.fastighet_token)
         return {"svar": None}
     return {"svar": svar}
+
+
+@app.post("/saga")
+async def saga(req: SagaRequest, x_bridge_secret: str | None = Header(default=None)):
+    _check_secret(x_bridge_secret)
+
+    if not rate_limiter.allow(f"saga:{req.fastighet_token}"):
+        return {"saga": None, "error": "rate_limit"}
+
+    delar = []
+    for nr, rubrik, fraga_text in req.fragor:
+        text = (req.svar.get(str(nr)) or "").strip()
+        if text:
+            delar.append(f"{nr}. {rubrik} ({fraga_text})\nSvar: {text}")
+    if not delar:
+        return {"saga": None, "error": "inga_svar"}
+
+    prompt = f"Fastighet: {req.namn}\n\nFamiljens svar:\n\n" + "\n\n".join(delar)
+    if req.samtycke_kommentar.strip():
+        prompt += f"\n\nSamtyckeskommentar fran familjen: {req.samtycke_kommentar.strip()}"
+    if req.tidigare_saga.strip() and req.onskemal.strip():
+        prompt += (
+            f"\n\nTidigare version av berattelsen:\n{req.tidigare_saga.strip()}"
+            f"\n\nFamiljens onskemal om andringar:\n{req.onskemal.strip()}"
+        )
+    prompt += "\n\nSkriv berattelsen nu."
+
+    try:
+        _, reply = await _run_query(
+            prompt=prompt,
+            system_prompt=SAGA_SYSTEM_PROMPT,
+            resume_id=None,
+            model=MODEL_SAGA_API,
+        )
+    except Exception:
+        logger.exception("saga failed for token %s", req.fastighet_token)
+        return {"saga": None, "error": "backend_fel"}
+    if not reply or not reply.strip():
+        return {"saga": None, "error": "backend_fel"}
+    return {"saga": reply.strip()}
