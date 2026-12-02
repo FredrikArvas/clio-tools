@@ -2,7 +2,7 @@ import odoo
 from odoo import api, SUPERUSER_ID
 odoo.tools.config.parse_config([
     '--config=/opt/odoo19/config/odoo.conf',
-    '--db_host=db', '--db_user=odoo', '--db_password=odoo19test',
+    '--db_host=db', '--db_user=odoo',
 ])
 registry = odoo.registry('examensbyran')
 with registry.cursor() as cr:
