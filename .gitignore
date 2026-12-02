@@ -128,3 +128,6 @@ clio-vigil/*.db
 clio-vigil/research/*.json
 *.bak
 *.bak-*
+
+# clio-uap körläge (skrivs av uap_harvest.py)
+clio-uap/uap_harvest_state.json
