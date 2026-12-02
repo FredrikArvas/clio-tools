@@ -48,6 +48,17 @@ Aktiva UFO-källor (2026-07-19): 29 st (13 rss, 7 youtube, 5 google_news, 3 web,
 | `clio.vigil.item` | Pipeline-objekt: state, relevance_score, priority_score, transcript_snippet |
 | `clio.media.article` | Redaktionellt arkiv med `vigil_item_id → clio.vigil.item` |
 
+## Pågående arbete att utreda
+
+Grenen `feat/vigil-uap-koppling` på GitHub innehåller halvfärdig refaktorering (ej mergad):
+- `classifiers/uap_extractor.py` — ny extraktionslogik (ersätter delar av `uap_classifier.py`)
+- `classifiers/uap_encounter_writer.py` — skriver UAP-encounters direkt till Odoo
+- `clio-uap/uap_criteria.py` — kriterier för UAP-klassning
+- `uap_classifier.py` och `uap_pipeline.py` refaktorerade (~310/353 rader ändrade)
+- `PLAN_uap_koppling_v1.0.md` i grenen beskriver intentionen
+
+Innan arbetet tas upp: granska planen mot nuvarande 19.0-kod och bestäm om refaktoreringen fortfarande är rätt väg.
+
 ## Nyckelnycklar — odoo_writer.py
 
 - `read_sources(env, domain)` — hämtar aktiva källor från Odoo
