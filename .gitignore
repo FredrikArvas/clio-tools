@@ -121,7 +121,7 @@ clio-bookrev/output/
 clio-bookrev/testdata/
 
 # Serverdata som inte hör hemma i git (tillagt 2026-11-14 vid serverstädning)
-clio-afu/data/
+clio-afu/data
 clio-uap/sefaa_pdfs/
 clio-uap/cuap_pdfs/
 clio-vigil/*.db
