@@ -13,6 +13,8 @@ clio_vision.py          Huvudmodul — CLI, flöde, engine-val
 clio_geo_import.py      Extraherar GPS ur bilder → klustrar → skapar clio.location-poster i Odoo
 clio_geo_backfill.py    Nominatim-berikening av befintliga clio.location-poster (adress, country_id)
 clio_geo_map.py         Genererar Leaflet HTML-karta över alla kända platser
+digikam_db.py           DigiKam-integration: statistik, albumlista, startar clio-vision på valt album
+digikam_search.py       Fritextsök i DigiKam-databas (taggar, kommentarer, bildnamn, album, titel)
 ```
 
 ## GPS-flöde (v2.4.0)
@@ -59,6 +61,28 @@ python clio_vision.py <mapp> --engine haiku --write-back --recursive --yes
 ```
 
 Output per bild: `<bildnamn>_VISION.md` i samma mapp.
+
+## digikam_search.py — sök i DigiKam-databasen
+
+Fritextsökning direkt mot `digikam4.db` (SQLite, read-only). Söker i:
+- `Tags.name` — DigiKam-taggar
+- `ImageComments.comment` — kommentarer
+- `Images.name` — filnamn
+- `Albums.relativePath` — albumnamn/sökväg
+- `ImageProperties.title` — IPTC/XMP-titel
+
+**Förutsättning:** bildmappen måste vara registrerad som Collection i DigiKam.
+Settings → Configure DigiKam → Collections → Add Collection → scanna klart.
+Verifiera: `Get-Content "$env:LOCALAPPDATA\digikamrc" | Select-String "Database Name"`
+
+```bash
+python digikam_search.py "bro"
+python digikam_search.py "bridge" --db "C:\Users\fredr\Pictures\digikam4.db"
+python digikam_search.py "bro" --limit 50 --open   # öppnar första träffen i Explorer
+```
+
+Databassökning: `find_db()` i `digikam_db.py` läser sökvägen från `digikamrc`; `--db` override:ar.
+Sökvägsöversättning: `_resolve_path()` mappar DigiKam POSIX-sökvägar till Windows-sökvägar.
 
 ## Beroenden
 
