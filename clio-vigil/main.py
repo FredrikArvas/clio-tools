@@ -864,6 +864,13 @@ def main():
         _odoo_sync("efter caption-check")
 
     if args.download or args.full:
+        from supadata_transcriber import run_supadata_queue
+        sd_counts = run_supadata_queue(conn, domain=args.domain, max_items=args.max * 5)
+        logger.info(
+            f"Supadata-fetch: {sd_counts['transcribed']} transkript hittade (slipper Whisper), "
+            f"{sd_counts['no_transcript']} till Whisper, {sd_counts['error']} fel"
+        )
+
         from downloader import run_downloader
         counts = run_downloader(conn, domain=args.domain, max_items=args.max)
         logger.info(

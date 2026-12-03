@@ -12,9 +12,10 @@ Engångskörning för mp3-backlogg (on-demand, kostar credits):
   python supadata_transcriber.py --backlog [--domain ufo] [--max 100]
   python supadata_transcriber.py --backlog --item 7986
 
-Pipeline-integration (anropas från main.py --transcribe):
+Pipeline-integration (anropas från main.py --download, före run_downloader):
   from supadata_transcriber import run_supadata_queue
   counts = run_supadata_queue(conn, domain=..., max_items=...)
+  Posten laddas ner som vanligt — detta är bara en genväg förbi Whisper.
 """
 
 import argparse
@@ -52,6 +53,7 @@ SLEEP_BETWEEN      = 1.0     # sekunder mellan items
 AUDIO_EXTENSIONS   = {".mp3", ".m4a", ".ogg", ".aac", ".wav", ".flac", ".opus"}
 
 # ── Logging ──────────────────────────────────────────────────────────────────
+DATA_DIR.mkdir(parents=True, exist_ok=True)
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s [%(levelname)s] %(message)s",
@@ -108,6 +110,20 @@ def mark_transcribed(conn, item_id, transcript_path, dry_run=False):
     conn.execute(
         """UPDATE vigil_items
            SET state='transcribed', transcript_path=?, state_updated_at=datetime('now')
+           WHERE id=?""",
+        (transcript_path, item_id),
+    )
+    conn.commit()
+
+
+def mark_transcript_found(conn, item_id, transcript_path, dry_run=False):
+    """Sparar transcript_path utan att ändra state — posten laddas ner som vanligt
+    och Whisper hoppas över när den når state='downloaded' (se transcriber.py)."""
+    if dry_run:
+        return
+    conn.execute(
+        """UPDATE vigil_items
+           SET transcript_path=?, state_updated_at=datetime('now')
            WHERE id=?""",
         (transcript_path, item_id),
     )
@@ -199,7 +215,13 @@ def fetch_youtube_transcript(video_id, _rl_attempt=1):
     return " ".join(c.get("text", "") for c in content if c.get("text"))
 
 
-def process_youtube_item(conn, item, dry_run=False):
+def process_youtube_item(conn, item, dry_run=False, keep_queued=False):
+    """
+    keep_queued=True (pipeline-läge via run_supadata_queue): posten laddas fortfarande
+    ner av downloader.py som vanligt — vi sparar bara transcript_path som en genväg
+    förbi Whisper. keep_queued=False (CLI-läge, fristående körning): sätter state
+    direkt till 'transcribed', som tidigare.
+    """
     item_id = item["id"]
     title   = (item["title"] or "")[:60]
     url     = item["url"] or ""
@@ -224,8 +246,12 @@ def process_youtube_item(conn, item, dry_run=False):
 
     log.info(f"  Transkript: {len(text):,} tecken")
     path = save_transcript(item_id, text)
-    mark_transcribed(conn, item_id, path)
-    log.info(f"  [OK] → {path}")
+    if keep_queued:
+        mark_transcript_found(conn, item_id, path)
+        log.info(f"  [OK] → {path} (kvar i queued, laddas ner som vanligt)")
+    else:
+        mark_transcribed(conn, item_id, path)
+        log.info(f"  [OK] → {path}")
     return "ok"
 
 
@@ -361,10 +387,12 @@ def process_backlog_item(conn, item, dry_run=False):
     return "ok"
 
 
-# ── Pipeline-integration (anropas från main.py --transcribe) ──────────────────
+# ── Pipeline-integration (anropas från main.py --download, före run_downloader) ─
 def run_supadata_queue(conn, domain=None, max_items=50):
     """
-    Hämtar YouTube-transkript för köade youtube-items.
+    Hämtar YouTube-transkript för köade youtube-items, som en genväg förbi Whisper.
+    Posten ligger kvar i 'queued' och laddas ner som vanligt av downloader.py —
+    Whisper hoppas bara över när den når 'downloaded' (se transcriber.transcribe_item).
     Tyst no-op om SUPADATA_API_KEY saknas.
     On-demand mp3-transkription ingår INTE — det är --backlog.
     Returnerar dict: transcribed, no_transcript, error.
@@ -381,7 +409,7 @@ def run_supadata_queue(conn, domain=None, max_items=50):
     result = {"transcribed": 0, "no_transcript": 0, "error": 0}
 
     for item in items:
-        status = process_youtube_item(conn, item)
+        status = process_youtube_item(conn, item, keep_queued=True)
         if status == "ok":
             result["transcribed"] += 1
         elif status in ("no_transcript", "no_video_id"):

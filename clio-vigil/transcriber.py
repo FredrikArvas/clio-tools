@@ -353,6 +353,13 @@ def transcribe_item(conn, item_id: int, domain_config: dict) -> bool:
         logger.error(f"Item {item_id} hittades inte i databasen")
         return False
 
+    # Supadata har redan hämtat transkriptet (se supadata_transcriber.run_supadata_queue) —
+    # ljudfilen laddades ner som vanligt, men Whisper behövs inte.
+    if item["transcript_path"]:
+        logger.info(f"Item {item_id}: Supadata-transkript återanvänds, Whisper hoppas över")
+        transition(conn, item_id, "transcribed")
+        return True
+
     # Bestäm förväntade språk: item.language > domänprofil > default
     item_language = item["language"] if item["language"] else None
     if not item_language:
