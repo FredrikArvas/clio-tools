@@ -50,7 +50,7 @@ def build_report(
     first_name = name.split()[0]
     count = len(matched)
 
-    subject = f"[clio-job] Förändringssignaler — {today}"
+    subject = f"[clio-job] {name} — Förändringssignaler — {today}"
 
     sorted_matches = sorted(matched, key=lambda m: m.result.match_score, reverse=True)
 
