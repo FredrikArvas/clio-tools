@@ -15,6 +15,8 @@ import logging
 import time
 import requests
 
+from source_model import make_source_id
+
 logger = logging.getLogger(__name__)
 
 BASE_URL = "https://api.crossref.org/works"
@@ -107,9 +109,8 @@ def _normalize(item: dict, journal_name: str) -> dict | None:
     if parts:
         year = parts[0]
 
-    from protocol_loader import source_id as make_id
     return {
-        "source_id": make_id(title, year, doi),
+        "source_id": make_source_id(title, year, doi),
         "title": title,
         "authors": authors,
         "year": year,

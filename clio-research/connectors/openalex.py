@@ -8,6 +8,7 @@ import logging
 import requests
 
 from .metadata import openalex_affiliations, openalex_source_type
+from source_model import make_source_id
 
 BASE_URL = "https://api.openalex.org/works"
 SLEEP = 0.1
@@ -83,9 +84,8 @@ def _normalize(item: dict) -> dict | None:
     country_codes, institutions = openalex_affiliations(item.get("authorships"))
     cited = item.get("cited_by_count")
 
-    from protocol_loader import source_id as make_id
     return {
-        "source_id": make_id(title, item.get("publication_year"), doi),
+        "source_id": make_source_id(title, item.get("publication_year"), doi),
         "title": title,
         "authors": authors,
         "year": item.get("publication_year"),

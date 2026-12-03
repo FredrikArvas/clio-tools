@@ -7,6 +7,8 @@ import time
 import logging
 import requests
 
+from source_model import make_source_id
+
 BASE_URL = "https://api.semanticscholar.org/graph/v1/paper/search"
 SLEEP = 1.0
 
@@ -116,9 +118,8 @@ def _normalize(item: dict) -> dict | None:
     pdf = item.get("openAccessPdf") or {}
     venue = item.get("publicationVenue") or {}
 
-    from protocol_loader import source_id as make_id
     return {
-        "source_id": make_id(title, year, doi),
+        "source_id": make_source_id(title, year, doi),
         "ss_paper_id": item.get("paperId"),
         "title": title,
         "authors": authors,
