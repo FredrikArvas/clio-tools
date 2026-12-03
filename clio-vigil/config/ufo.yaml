@@ -236,6 +236,114 @@ sources:
 
 
   # YouTube-kanaler — @handle-format (robustare än kanal-ID)
+
+    - url: https://feed.podbean.com/elizabethapril/feed.xml
+      name: Expand with Elizabeth April
+      maturity: tidig
+      weight: 0.9
+      # Kanal: channeling, Galaktiska Federationen, starseeds, ET-kontakt.
+      # 145 avsnitt, veckovis. Tillagd 2026-08-14.
+
+  # YouTube-kanaler — @handle-format (robustare än kanal-ID)
+
+    - url: https://www.youtube.com/feeds/videos.xml?channel_id=UCzsx0wHxHko5LwvIQc3WeOw
+      name: Vaarinajattelija (Antti Launonen)
+      maturity: tidig
+      weight: 0.8
+      language: fi
+      # Finsk bredare samhallspodcast med regelbundna UFO/UAP-avsnitt.
+      # Avsnitt 32: UFOt, muukalaisrodut ja salattu teknologia (Heikki Kulju).
+      # Avsnitt 78: Galaktinen Federaatio, dronet ja UAP-ilmiöt (Heikki Kulju).
+      # Kanalen saknar @-handle -- anvander YouTube Atom RSS-feed direkt.
+      # YouTube: https://www.youtube.com/channel/UCzsx0wHxHko5LwvIQc3WeOw
+      # Tillagd 2026-08-23.
+
+    - url: https://feeds.acast.com/public/shows/d816302a-0292-4917-bb37-e524db5bbfd8
+      name: Så in i Själen (Agneta Sjödin)
+      maturity: etablerad
+      weight: 1.0
+      language: sv
+      # Agneta Sjödin, 178K IG-följare. Acast, RSS verifierad 2026-08-23.
+      # UFO-avsnitt varje sista torsdagen: "Utomjordiskt!"-serien.
+      # Gäster inkl. Mikael (Forntida Astronauter) vid Titicacasjön, Charles James Hall.
+      # Komplement till @MindGapChannel som är rena UFO-dokumentärserien.
+      # Tillagd 2026-08-23.
+
+    - url: https://feeds.acast.com/public/shows/ghost-crew-norrbotten-spoknorderi-pa-riktigt
+      name: Ghost Crew Norrbotten
+      maturity: tidig
+      weight: 0.7
+      language: sv
+      # Karin, Johan och Sara, paranormala utredare i Norrbotten.
+      # Fokus primärt pa spöken/paranormalt, UFO-angränsande.
+      # Acast RSS verifierad 2026-08-23. YouTube: @ghostcrewnorrbotten
+      # Kontakt: ghostcrewnorrbotten@gmail.com
+      # Tillagd 2026-08-23.
+
+    - url: https://feeds.acast.com/public/shows/paradigmepodden
+      name: Paradigmepodden
+      maturity: etablerad
+      weight: 1.1
+      language: no
+      # Vard: Terje Toftenes (New Paradigm Films AS). Norska.
+      # 172 avsnitt, senaste aug 2026. Tacker paradigmskiftet:
+      # medvetande, NDE, UFO, andlighet. Avsnitt 132: Ole Braenne om UFO i Norge.
+      # Tillagd 2026-08-23.
+
+    - url: https://feeds.acast.com/public/shows/norske-ufo-historier
+      name: Norske UFO-historier
+      maturity: tidig
+      weight: 0.8
+      language: no
+      # Norska vittnessberattelser inlamnade av lyssnare. Acast.
+      # Aktiv t.o.m. mars 2024 (senaste avsnitt: Trengereid, UFO-obs 1991).
+      # OBS: Kan vara vilande sedan mar 2024 -- bevaka.
+      # Tillagd 2026-08-23.
+
+    - url: https://api.dr.dk/podcasts/v1/feeds/flyvende-tallerken.xml?format=podcast
+      name: Flyvende tallerken
+      maturity: etablerad
+      weight: 1.2
+      language: da
+      # DR-produktion (Danmarks Radio). Danska.
+      # Vardar: Frederik Dirks Gottlieb + astronomen Anja C. Andersen.
+      # Aktiv 2024-2025: drönare, Pentagon-avslojanden, UFO-horanden.
+      # En av Danmarks mest lyssnade UFO-podcasts.
+      # Tillagd 2026-08-23.
+
+    - url: https://feeds.acast.com/public/shows/649aea7ce09a3e0011c58b95
+      name: UFOrklarligt
+      maturity: etablerad
+      weight: 1.0
+      language: da
+      # Vard: Martin Kleist. Danska. Startade feb 2023.
+      # Senaste avsnitt: jun 2026 -- mycket aktiv.
+      # UAP-fokuserad: cases, hypoteser, politik och juridik.
+      # Tillagd 2026-08-23.
+
+    - url: https://anchor.fm/s/ed2e9d3c/podcast/rss
+      name: UFO TV (Harald Havas)
+      maturity: etablerad
+      weight: 1.1
+      language: de
+      # Österrikisk journalist/forfattare, skriver for Der Standard.
+      # Veckonytt om globala UAP/UFO: lagar, utfragningar, politiker, forskning.
+      # Fokus pa offentliga handelser -- inga vittnessberattelser.
+      # Senaste avsnitt: jul 2026. YouTube: @UFOTVAktuell
+      # Tillagd 2026-08-23.
+
+    - url: https://feed.podbean.com/unidentifyd/feed.xml
+      name: UNIDENTIFYD (Thorsten)
+      maturity: tidig
+      weight: 1.0
+      language: de
+      # "UFO Podcast ohne Esoterik und Aluhut" -- dokumentarstil, tyska.
+      # Rekonstruerar historiska UAP-fall: sakligt som dokumentar, spannande som thriller.
+      # Startade aug 2024, varannan vecka. Senaste avsnitt: apr 2026.
+      # Tillagd 2026-08-23.
+
+  # Google News RSS — trending-signal för pitching
+  # weight högre än standard (1.2) för att prioritera mainstream-spridning
   youtube_channels:
     - channel_id: "@theblackvault"
       name: The Black Vault
@@ -288,6 +396,119 @@ sources:
 
 
   # Webb-crawling (Release 2)
+
+    - channel_id: "@ElizabethApril"
+      name: Elizabeth April
+      maturity: tidig
+      weight: 0.9
+      # Channeling, ET-kontakt, Galaktiska Federationen, starseeds.
+      # Tillagd 2026-08-14.
+
+    - channel_id: "@FranUFOtillUAP"
+      name: Från UFO till UAP (YouTube)
+      maturity: etablerad
+      weight: 1.2
+      language: sv
+      # Samma team som RSS-podden (anchor.fm). YouTube-kanalen saknade vi.
+      # Tillagd 2026-08-23.
+
+    - channel_id: "@forntidaastronauter"
+      name: Forntida Astronauter (YouTube)
+      maturity: tidig
+      weight: 1.0
+      language: sv
+      # Mikael bakom kanalen. 38K Instagram-följare. Grundare av CE5 Sweden.
+      # Vi har RSS-pod sedan tidigare — detta täcker YouTube-kanalen.
+      # Tillagd 2026-08-23.
+
+    - channel_id: "@andligaklubben"
+      name: Andliga Klubben (YouTube)
+      maturity: tidig
+      weight: 0.8
+      language: sv
+      # Panel: Anders Ahlin, Sofie Langeborg, Maria Dupal, Helene Carlind
+      # (ufologi/regression/abduktion), Katri Kingstedt.
+      # Avsnitt 165: ET Persson om UFO på Almedalen. Avsnitt 107+117: UFO-special.
+      # Tillagd 2026-08-23.
+
+    - channel_id: "@MindGapChannel"
+      name: MindGap (Agneta Sjödin)
+      maturity: etablerad
+      weight: 1.1
+      language: sv
+      # Agneta Sjödin (178K IG-följare) + Emil Marczak (dokumentärfilmare).
+      # 10-delad UFO-serie: vittnesbörd, platser, utomjordingsfenomen.
+      # Viaplay-serie, trailer på YouTube, aktiv 2025.
+      # Tillagd 2026-08-23.
+
+    - channel_id: "@siriusakademin"
+      name: Sirius Akademin
+      maturity: tidig
+      weight: 0.9
+      language: sv
+      # "Det nya mediehuset för ufologi, historia, andlighet, narrativ, medvetandefrågor."
+      # Grundat jan 2025, ideell förening. Instagram: @siriusakademin.se
+      # Sara (@evigh3t3n, terapeut/andlighet) + Mickes nätverk (Forntida Astronauter).
+      # YouTube-handle ej bekräftad — bevaka och justera vid behov.
+      # Tillagd 2026-08-23.
+
+    - channel_id: "@LEMMiNO"
+      name: LEMMiNO
+      maturity: etablerad
+      weight: 0.8
+      language: en
+      # David Wangstedt, svensk skapare, 5,8M prenumeranter.
+      # Dokumentarstil, engelska, internationell publik.
+      # Tacker UFO/mysteries sporadiskt men med enorm rackvidd.
+      # Tillagd 2026-08-23.
+
+    - channel_id: "@storieslost"
+      name: Stories Lost
+      maturity: tidig
+      weight: 1.0
+      language: en
+      # Svenskt bolag (Stories Lost AB), allt pa engelska.
+      # Fokus pa nordiska UFO/paranormala fall:
+      # "Small Aliens in a Swedish Winter Forest",
+      # "Swedish Air Force report and police UFO sighting",
+      # "Unexplained close encounter with a UFO in Sweden 1987"
+      # Tillagd 2026-08-23.
+
+    - channel_id: "@SuomenUfotutkijatry"
+      name: FUFORA - Suomen Ufotutkijat ry
+      maturity: etablerad
+      weight: 1.1
+      language: fi
+      # Finlands aldsta UFO-forskarforening, grundad 1973.
+      # Arrangerade internationell UFO-konferens Korpilampi sep 2025 + Nokia sep 2026.
+      # Publicerar digital tidning Yhteys (2/2026 ute). Finsksprakig.
+      # Tillagd 2026-08-23.
+
+    - channel_id: "@ufotutkimut"
+      name: Ufotutkimut
+      maturity: tidig
+      weight: 0.9
+      language: fi
+      # Finsk UFO-podcast med YouTube-kanal. Aktiv -- avsnitt sep 2025.
+      # Taecker finska UFO-fall, historia och forskning.
+      # Tillagd 2026-08-23.
+
+    - channel_id: "@FrederikUldall"
+      name: Frederik Uldall (DNUS)
+      maturity: etablerad
+      weight: 1.1
+      language: da
+      # Grundare av Danish Network for UAP Studies (dnus.dk).
+      # Forskar om Gronland-UAP och danska drönarhändelser.
+      # CV uppdaterat nov 2025 -- aktiv forskning och forelasningar.
+      # Tillagd 2026-08-23.
+
+  # Webb-crawling (Release 2)
+  # - url: https://www.archiveoftheunknown.com
+  #   name: Archive for the Unknown (Norrköping)
+  #   maturity: etablerad
+  #   weight: 1.1
+  #   crawl_depth: 2
   web_crawl:
     - url: https://www.war.gov/UFO/
       name: "DOW PURSUE — Declassified UAP Records"
