@@ -136,6 +136,9 @@ def process_mail(mail_item, config, dry_run: bool = False):
         elif clf.action == classifier.ACTION_OBIT_IMPORT:
             _handle_obit_import(mail_item, clf, config, dry_run)
 
+        elif clf.action == classifier.ACTION_JUBILEUM_HISTORIA:
+            _handle_jubileum_historia(mail_item, clf, config, dry_run)
+
         elif clf.action == classifier.ACTION_IGNORE:
             logger.info(f"[ignore] {mail_item.sender} — bounce/system-mail, ingen åtgärd")
             from state import update_status, STATUS_SENT
@@ -183,6 +186,116 @@ def _handle_interview(mail_item, clf, thread_id: str, config, dry_run: bool):
             subject=f"Re: {mail_item.subject}",
             body=next_reply,
             message_id=out_msg_id,
+        )
+        state.update_status(mail_item.message_id, state.STATUS_SENT)
+
+
+def _handle_jubileum_historia(mail_item, clf, config, dry_run: bool):
+    """
+    Tar emot mail till historia@arvas.international och för en jubileum-intervju
+    via clio-bridge-gsf (port 8090). En session per avsändaradress.
+    Frågor och konversationslogik styrs av bridgens system-prompt (fragor.py).
+    """
+    import uuid as _uuid
+    import requests as _requests
+
+    BRIDGE_URL    = config.get("gsf", "bridge_url",    fallback="http://172.19.0.1:8090")
+    BRIDGE_SECRET = config.get("gsf", "bridge_secret", fallback="")
+    BRIDGE_TIMEOUT = 60
+    ACCOUNT_KEY    = "historia"
+
+    GSF_FRAGOR = [
+        (1,  "Öppning",          "Vilken tomt/fastighet gäller det, och vilket år kom familjen till Guldboda?"),
+        (2,  "Ursprung",         "Vem köpte eller byggde stället, och varför just den platsen?"),
+        (3,  "Släktträd",        "Vilka har bott eller vistats där? Berätta om generationer, namn och perioder."),
+        (4,  "Huset och platsen","Har det skett ombyggnader eller gjorts speciella detaljer? Har tomten ett eget namn?"),
+        (5,  "Musik",            "Finns det musik som förknippas med somrarna där?"),
+        (6,  "Spel och böcker",   "Vilka sällskapsspel eller böcker hör ihop med stället?"),
+        (7,  "Lekar och sport",  "Vilka lekar eller sporter är kopplade till tomten eller familjen?"),
+        (8,  "En anekdot",       "Finns det en historia som alltid berättas när ni pratar om Guldboda?"),
+        (9,  "Fritt utrymme",    "Är det något mer du vill ha med — något vi inte frågat om?"),
+        (10, "Avslutning",       "Vill du bli kontaktad igen? Godkänner du att berättelsen kan publiceras i jubileumsskriften?"),
+    ]
+
+    sender_email = _extract_email(mail_item.sender)
+    sender_name  = mail_item.sender.split("<")[0].strip().strip('"') or sender_email
+
+    # Strip quoted text (rader som börjar med >)
+    raw_body = _get_plain_body(mail_item)
+    lines = raw_body.splitlines()
+    clean_lines = [l for l in lines if not l.startswith(">")]
+    message = "\n".join(clean_lines).strip()
+    if not message:
+        logger.info(f"[jubileum] Tomt meddelande från {sender_email} — ignorerar")
+        return
+
+    # Hämta eller skapa session
+    session = state.get_jubileum_session(sender_email)
+    if session:
+        fastighet_token = session["fastighet_token"]
+        fragor_arg = None  # Bridge minns dem redan
+    else:
+        fastighet_token = str(_uuid.uuid4())
+        fragor_arg = GSF_FRAGOR
+
+    if not BRIDGE_SECRET:
+        logger.error("[jubileum] GSF bridge_secret saknas i clio.config [gsf]")
+        return
+
+    try:
+        payload = {
+            "fastighet_token": fastighet_token,
+            "namn": sender_name,
+            "message": message,
+        }
+        if fragor_arg:
+            payload["fragor"] = fragor_arg
+        resp = _requests.post(
+            f"{BRIDGE_URL}/chat",
+            json=payload,
+            headers={"X-Bridge-Secret": BRIDGE_SECRET},
+            timeout=BRIDGE_TIMEOUT,
+        )
+        resp.raise_for_status()
+        result = resp.json()
+    except Exception as e:
+        logger.error(f"[jubileum] Bridge-anrop misslyckades för {sender_email}: {e}")
+        return
+
+    if result.get("error"):
+        logger.warning(f"[jubileum] Bridge error för {sender_email}: {result['error']}")
+        return
+
+    reply_text = result.get("reply", "")
+    if not reply_text:
+        logger.error(f"[jubileum] Bridge gav inget svar för {sender_email}")
+        return
+
+    out_msg_id = f"<clio-jubileum-{_uuid.uuid4()}@arvas.international>"
+
+    logger.info(f"[jubileum] Svarar {sender_email} (token={fastighet_token[:8]}…)")
+    if not dry_run:
+        smtp_client.send_email(
+            config=config,
+            from_account_key=ACCOUNT_KEY,
+            to_addr=sender_email,
+            subject=f"Re: {mail_item.subject or 'Guldboda jubileum'}",
+            body=reply_text,
+            reply_to_message_id=mail_item.message_id,
+            message_id=out_msg_id,
+        )
+        state.upsert_jubileum_session(sender_email, fastighet_token)
+        state.save_mail(
+            message_id=out_msg_id,
+            account=config.get("mail", f"imap_user_{ACCOUNT_KEY}", fallback="historia@arvas.international"),
+            sender=config.get("mail", f"imap_user_{ACCOUNT_KEY}", fallback="historia@arvas.international"),
+            subject=f"Re: {mail_item.subject or 'Guldboda jubileum'}",
+            body=reply_text,
+            date_received=None,
+            status=state.STATUS_SENT,
+            action="JUBILEUM_HISTORIA",
+            thread_id=mail_item.message_id,
+            direction="outbound",
         )
         state.update_status(mail_item.message_id, state.STATUS_SENT)
 

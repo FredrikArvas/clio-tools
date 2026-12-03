@@ -26,6 +26,7 @@ ACTION_FAQ_CHECK         = "FAQ_CHECK"
 ACTION_SELF_QUERY        = "SELF_QUERY"
 ACTION_OBIT_IMPORT       = "OBIT_IMPORT"
 ACTION_INTERVIEW         = "INTERVIEW"
+ACTION_JUBILEUM_HISTORIA  = "JUBILEUM_HISTORIA"
 ACTION_IGNORE            = "IGNORE"
 
 # Adressmönster som alltid ignoreras (bounces, auto-replies, system-mail)
@@ -166,6 +167,15 @@ def classify(mail_item, whitelist: set, config) -> Classification:
         return Classification(
             action=ACTION_IGNORE,
             reason="Eget konto — ignoreras för att förhindra svarsloop",
+            account_key=account_key,
+        )
+
+
+    # ── historia@ → jubileum-historieflöde (gäller alla avsändare, alltid) ──
+    if account_key == "historia":
+        return Classification(
+            action=ACTION_JUBILEUM_HISTORIA,
+            reason="historia@-konto — jubileum-historieflöde",
             account_key=account_key,
         )
 

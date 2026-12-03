@@ -121,6 +121,16 @@ def init_db(db_path=None):
                 updated_at  TEXT NOT NULL DEFAULT (datetime('now'))
             );
 
+
+            CREATE TABLE IF NOT EXISTS jubileum_email_sessions (
+                id               INTEGER PRIMARY KEY AUTOINCREMENT,
+                email            TEXT UNIQUE NOT NULL,
+                fastighet_token  TEXT NOT NULL,
+                status           TEXT NOT NULL DEFAULT 'active',
+                turns            INTEGER NOT NULL DEFAULT 0,
+                created_at       TEXT NOT NULL,
+                updated_at       TEXT NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS interview_sessions (
                 id               INTEGER PRIMARY KEY AUTOINCREMENT,
                 thread_id        TEXT NOT NULL,
@@ -500,3 +510,48 @@ def get_all_mail_for_insights(limit: int = 200, db_path=None) -> list:
                FROM mail ORDER BY created_at DESC LIMIT ?""",
             (limit,),
         ).fetchall()
+
+
+# ── Jubileum e-post-sessioner ─────────────────────────────────────────────────
+
+def get_jubileum_session(email: str, db_path=None) -> dict | None:
+    """Returnerar aktiv jubileum-session för avsändaradressen, eller None."""
+    with get_connection(db_path) as conn:
+        row = conn.execute(
+            "SELECT * FROM jubileum_email_sessions WHERE email = ? AND status = 'active'",
+            (email.lower(),),
+        ).fetchone()
+        return dict(row) if row else None
+
+
+def upsert_jubileum_session(email: str, fastighet_token: str, db_path=None):
+    """Skapar en ny jubileum-session om ingen finns. Uppdaterar turns annars."""
+    now = datetime.now(timezone.utc).isoformat()
+    with get_connection(db_path) as conn:
+        existing = conn.execute(
+            "SELECT id, turns FROM jubileum_email_sessions WHERE email = ?",
+            (email.lower(),),
+        ).fetchone()
+        if existing:
+            conn.execute(
+                "UPDATE jubileum_email_sessions SET turns = turns + 1, updated_at = ? WHERE email = ?",
+                (now, email.lower()),
+            )
+        else:
+            conn.execute(
+                """INSERT INTO jubileum_email_sessions
+                   (email, fastighet_token, status, turns, created_at, updated_at)
+                   VALUES (?, ?, 'active', 1, ?, ?)""",
+                (email.lower(), fastighet_token, now, now),
+            )
+
+
+def mark_jubileum_completed(email: str, db_path=None):
+    """Markerar en jubileum-session som avslutad."""
+    now = datetime.now(timezone.utc).isoformat()
+    with get_connection(db_path) as conn:
+        conn.execute(
+            "UPDATE jubileum_email_sessions SET status = 'completed', updated_at = ? WHERE email = ?",
+            (now, email.lower()),
+        )
+
