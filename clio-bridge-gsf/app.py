@@ -141,13 +141,7 @@ _HISTORIK_INTRO = {
 }
 
 
-def _build_saga_system_prompt(
-    ton: str,
-    langd: str,
-    rost: str,
-    historik: str,
-    handelser: list,
-) -> str:
+def _build_saga_system_prompt(ton: str, langd: str, rost: str, historik: str) -> str:
     parts = [_SAGA_BASE]
     parts.append(_TON.get(ton, _TON["varm"]))
     parts.append(_ROST.get(rost, _ROST["familjen"]))
@@ -156,21 +150,23 @@ def _build_saga_system_prompt(
         f"Omfang: ca {ord_antal} ord, lopande text i stycken. "
         "Ingen rubrik, ingen punktlista, ingen markdown."
     )
-    if historik in _HISTORIK_INTRO and handelser:
-        handelse_text = "\n".join(
-            "- {ar}{period}: {rubrik} [{narhet}] (paverkan: {paverkan}) — {text}".format(
-                ar=h["ar"],
-                period=(" " + h["period"]) if h.get("period") else "",
-                rubrik=h["rubrik"],
-                narhet=h["narhet"],
-                paverkan=h["paverkan"],
-                text=h.get("text", ""),
-            )
-            for h in handelser
-        )
+    if historik in _HISTORIK_INTRO:
         parts.append(_HISTORIK_INTRO[historik])
-        parts.append(f"Handelser:\n{handelse_text}")
     return "\n\n".join(parts)
+
+
+def _build_handelse_text(handelser: list) -> str:
+    return "\n".join(
+        "- {ar}{period}: {rubrik} [{narhet}] (paverkan: {paverkan}){text}".format(
+            ar=h["ar"],
+            period=(" " + h["period"]) if h.get("period") else "",
+            rubrik=h["rubrik"],
+            narhet=h["narhet"],
+            paverkan=h["paverkan"],
+            text=(" -- " + h["text"]) if h.get("text") else "",
+        )
+        for h in handelser
+    )
 
 
 def _cli_env() -> dict:
@@ -424,7 +420,6 @@ async def saga(req: SagaRequest, x_bridge_secret: str | None = Header(default=No
         langd=req.langd,
         rost=req.rost,
         historik=req.historik,
-        handelser=req.handelser,
     )
 
     prompt = f"Fastighet: {req.namn}\n\nFamiljens svar:\n\n" + "\n\n".join(delar)
@@ -435,6 +430,8 @@ async def saga(req: SagaRequest, x_bridge_secret: str | None = Header(default=No
             f"\n\nTidigare version av berattelsen:\n{req.tidigare_saga.strip()}"
             f"\n\nFamiljens onskemal om andringar:\n{req.onskemal.strip()}"
         )
+    if req.historik in _HISTORIK_INTRO and req.handelser:
+        prompt += f"\n\nHandelser:\n{_build_handelse_text(req.handelser)}"
     prompt += "\n\nSkriv berattelsen nu."
 
     try:
