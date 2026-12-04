@@ -29,6 +29,7 @@ BRIDGE_BACKEND = os.environ.get("BRIDGE_BACKEND", "api")
 ANTHROPIC_API_KEY = os.environ.get("ANTHROPIC_API_KEY", "")
 MAX_MESSAGE_CHARS = int(os.environ.get("MAX_MESSAGE_CHARS", "4000"))
 MAX_TURNS = int(os.environ.get("MAX_TURNS", "60"))
+MAX_EGNA_ORD_CHARS = int(os.environ.get("MAX_EGNA_ORD_CHARS", "4000"))
 RATE_LIMIT_PER_MIN = int(os.environ.get("RATE_LIMIT_PER_MIN", "10"))
 SESSION_MAX_AGE_DAYS = int(os.environ.get("SESSION_MAX_AGE_DAYS", "30"))
 DB_PATH = os.environ.get("DB_PATH", "./sessions.db")
@@ -47,7 +48,10 @@ Kand information om fastigheten:
 - Beteckning: {namn}
 - Forvarvsdatum: {forvarvsdatum}
 
-Anvand denna information aktivt — fraga inte om saker du redan vet.
+Anvand denna information aktivt. Fraga ALDRIG familjen om vilken fastighet eller \
+tomt det galler — du vet det redan. Fraga heller inte om forvarvsdatumet om du \
+redan har det. Stall fraga 1 som "Vilket ar var ni har for forsta gangen?" — \
+inte "Vilken fastighet ar det?".
 
 Ditt uppdrag ar att stalla nedanstaende 10 fragor i naturlig, foljsam ordning — \
 inte som ett stelbent formular. Lyssna aktivt, stall garna en spontan foljdfraga \
@@ -77,11 +81,15 @@ strang om frageomradet inte besvarats). Inget annat an JSON i svaret.\
 _SAGA_BASE = """\
 Du hjalper Guldboda Samfallighetsforening att skriva en berattelse om en \
 fastighet till 80-arsjubileumsskriften. Du far familjens egna svar pa en \
-intervju, fraga for fraga.
+intervju, fraga for fraga, samt (om tillgangligt) ett block med familjens \
+egna ord direkt ur intervjukonversationen.
 
 Regler — las dem noga:
-- Anvand ENDAST uppgifter som ordagrant eller tydligt framgar av svaren. \
+- Anvand ENDAST uppgifter som ordagrant eller tydligt framgar av de strukturerade \
+svaren eller av blocket "Familjens egna ord". \
 Hitta aldrig pa namn, artal, handelser, karaktarsdrag eller detaljer.
+- Blocket "Familjens egna ord" ar familjens riktiga formuleringar — \
+plocka garna upp deras fraser och uttryck for att ge berattelsen autentisk rost.
 - Dra inga slutsatser om familjens kanslor, avsikter eller orsaker till handlingar \
 om det inte star i svaren.
 - Inga tolkningar, kommentarer eller "slumpar" som inte har stod i svaren — \
@@ -269,6 +277,7 @@ class SagaRequest(BaseModel):
     rost: str = "familjen"
     historik: str = "av"
     handelser: list = []
+    egna_ord: str = ""
 
 
 @app.get("/health")
@@ -423,6 +432,8 @@ async def saga(req: SagaRequest, x_bridge_secret: str | None = Header(default=No
     )
 
     prompt = f"Fastighet: {req.namn}\n\nFamiljens svar:\n\n" + "\n\n".join(delar)
+    if req.egna_ord.strip():
+        prompt += f"\n\nFamiljens egna ord ur intervjun (anvand for att fanga deras rost och formuleringar):\n\n{req.egna_ord.strip()}"
     if req.samtycke_kommentar.strip():
         prompt += f"\n\nSamtyckeskommentar fran familjen: {req.samtycke_kommentar.strip()}"
     if req.tidigare_saga.strip() and req.onskemal.strip():
