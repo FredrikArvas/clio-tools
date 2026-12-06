@@ -230,12 +230,12 @@ def _summarize_with_ollama(item: dict, full_text: str) -> Optional[str]:
     for idx, chunk in enumerate(chunks, start=1):
         part_label = f"part {idx}/{total}" if total > 1 else ""
         user_message = (
-            f"Summarize the following transcript excerpt in 2-4 sentences. {part_label}\n\n"
+            f"Sammanfatta följande transkriptutdrag på svenska i 2-4 meningar. {part_label}\n\n"
             f"<title>{title}</title>\n"
             f"<source>{source}</source>\n"
             f"<date>{date}</date>\n"
             f"<transcript>\n{chunk}\n</transcript>\n\n"
-            f"Summary (2-4 sentences only):"
+            f"Sammanfattning (2-4 meningar):"
         )
         part = _ollama_call(system_prompt, user_message, item["id"])
         if part:
