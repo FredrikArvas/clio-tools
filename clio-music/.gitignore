@@ -17,6 +17,9 @@ data/*.tmp*
 # Ljudfiler
 music/
 
+# Provisionerings-inputfiler (håller klartext-lösenord, aldrig i git)
+scripts/*_input.csv
+
 # PHP sessions
 /tmp/
 
