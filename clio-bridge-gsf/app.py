@@ -36,6 +36,12 @@ DB_PATH = os.environ.get("DB_PATH", "./sessions.db")
 MODEL_CHAT_API = os.environ.get("MODEL_CHAT_API", "claude-sonnet-5-5")
 MODEL_EXTRACT_API = os.environ.get("MODEL_EXTRACT_API", "claude-haiku-4-5-20251001")
 MODEL_SAGA_API = os.environ.get("MODEL_SAGA_API", "claude-sonnet-5-5")
+# Tankenivaa (effort) for Sonnet 5.5: low/medium/high/xhigh/max. Lagre = billigare och snabbare.
+# Galler endast chat och saga — INTE /extract (Haiku 4.5 stoder inte effort).
+EFFORT_CHAT = os.environ.get("EFFORT_CHAT", "low") or None
+EFFORT_SAGA = os.environ.get("EFFORT_SAGA", "low") or None
+# Entusiasm i Clios intervjusvar, 0-100 (100 = som fore justeringen). Odoo kan skriva over per anrop.
+ENTUSIASM_DEFAULT = int(os.environ.get("ENTUSIASM", "80"))
 
 if BRIDGE_BACKEND == "api" and not ANTHROPIC_API_KEY:
     raise RuntimeError("BRIDGE_BACKEND=api kraver ANTHROPIC_API_KEY i .env")
@@ -177,6 +183,51 @@ def _build_handelse_text(handelser: list) -> str:
     )
 
 
+def _entusiasm_text(nivaa) -> str:
+    """Oversatter entusiasmnivaan (0-100) till konkreta, matbara beteenden.
+
+    En procentsats tolkas inte av modellen — dessa regler gor den matbar
+    (utropstecken, emojis, superlativ, berom per svar).
+    """
+    try:
+        n = int(nivaa)
+    except (TypeError, ValueError):
+        n = ENTUSIASM_DEFAULT
+    n = max(0, min(100, n))
+    if n >= 90:
+        return ""  # oforandrat beteende
+    if n >= 75:
+        return (
+            "\n\nTon och entusiasm (lite lugnare an vanligt — fortfarande varm):\n"
+            "- Hogst ett utropstecken per svar, och bara nar det verkligen passar — inte i varje svar.\n"
+            "- Emojis sparsamt: hogst en i ett av fem svar.\n"
+            "- Undvik de allra starkaste overorden (fantastiskt, underbart, magiskt). "
+            "Vanliga varma kommentarer ar bra, men hall dem korta och konkreta."
+        )
+    if n >= 50:
+        return (
+            "\n\nTon och entusiasm (daempad — varm men saklig):\n"
+            "- Hogst ett utropstecken per svar, och oftast inget.\n"
+            "- Anvand emojis mycket sparsamt — hogst en i ett av tre svar, helst ingen.\n"
+            "- Undvik superlativ och beroemmande overord (t.ex. fantastiskt, underbart, "
+            "vilken fin historia, verkligen). Ett kort, konkret erkannande racker, "
+            "t.ex. att du noterar nagot specifikt familjen sagt.\n"
+            "- Visa nyfikenhet genom en traeffsaker foeljdfraga, inte genom entusiastiska utrop."
+        )
+    if n >= 30:
+        return (
+            "\n\nTon och entusiasm (saklig):\n"
+            "- Inga utropstecken och inga emojis.\n"
+            "- Inga superlativ eller beroemmande overord. Bekrafta kort och konkret.\n"
+            "- Lugn, vanlig och respektfull ton — som en intresserad intervjuare, inte en hejaklack."
+        )
+    return (
+        "\n\nTon och entusiasm (mycket aaterhaallen):\n"
+        "- Inga utropstecken, inga emojis, inga superlativ.\n"
+        "- Korta, neutrala bekraeftelser. Fraga och lyssna."
+    )
+
+
 def _cli_env() -> dict:
     env = os.environ.copy()
     if BRIDGE_BACKEND == "api":
@@ -256,6 +307,7 @@ class ChatRequest(BaseModel):
     message: str
     fragor: list | None = None
     history: list | None = None
+    entusiasm: int | None = None  # 0-100; None = bridgens ENTUSIASM-default
 
 
 class ExtractRequest(BaseModel):
@@ -286,7 +338,9 @@ async def health(x_bridge_secret: str | None = Header(default=None)):
     return {"status": "ok", "backend": BRIDGE_BACKEND, "sessions": await store.count()}
 
 
-async def _run_query(prompt: str, system_prompt: str, resume_id: str | None, model: str | None):
+async def _run_query(prompt: str, system_prompt: str, resume_id: str | None, model: str | None,
+                     effort: str | None = None):
+    extra = {"effort": effort} if effort else {}
     opts = ClaudeAgentOptions(
         system_prompt=system_prompt,
         resume=resume_id,
@@ -295,6 +349,7 @@ async def _run_query(prompt: str, system_prompt: str, resume_id: str | None, mod
         env=_cli_env(),
         tools=[],
         setting_sources=[],
+        **extra,
     )
     reply = None
     session_id = resume_id
@@ -341,6 +396,9 @@ async def chat(req: ChatRequest, x_bridge_secret: str | None = Header(default=No
             forvarvsdatum=req.forvarvsdatum or "okant",
             fragor=_fragor_text(fragor),
         )
+        system_prompt += _entusiasm_text(
+            req.entusiasm if req.entusiasm is not None else ENTUSIASM_DEFAULT
+        )
 
         try:
             new_session_id, reply = await _run_query(
@@ -348,6 +406,7 @@ async def chat(req: ChatRequest, x_bridge_secret: str | None = Header(default=No
                 system_prompt=system_prompt,
                 resume_id=resume_id,
                 model=MODEL_CHAT_API,
+                effort=EFFORT_CHAT,
             )
         except Exception:
             if resume_id is not None and req.history:
@@ -365,6 +424,7 @@ async def chat(req: ChatRequest, x_bridge_secret: str | None = Header(default=No
                         system_prompt=system_prompt,
                         resume_id=None,
                         model=MODEL_CHAT_API,
+                        effort=EFFORT_CHAT,
                     )
                 except Exception:
                     logger.exception("chat rebuild also failed for token %s", req.fastighet_token)
@@ -451,6 +511,7 @@ async def saga(req: SagaRequest, x_bridge_secret: str | None = Header(default=No
             system_prompt=system_prompt,
             resume_id=None,
             model=MODEL_SAGA_API,
+            effort=EFFORT_SAGA,
         )
     except Exception:
         logger.exception("saga failed for token %s", req.fastighet_token)
