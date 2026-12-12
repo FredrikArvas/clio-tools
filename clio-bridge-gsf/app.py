@@ -33,9 +33,9 @@ MAX_EGNA_ORD_CHARS = int(os.environ.get("MAX_EGNA_ORD_CHARS", "4000"))
 RATE_LIMIT_PER_MIN = int(os.environ.get("RATE_LIMIT_PER_MIN", "10"))
 SESSION_MAX_AGE_DAYS = int(os.environ.get("SESSION_MAX_AGE_DAYS", "30"))
 DB_PATH = os.environ.get("DB_PATH", "./sessions.db")
-MODEL_CHAT_API = os.environ.get("MODEL_CHAT_API", "claude-sonnet-4-6")
+MODEL_CHAT_API = os.environ.get("MODEL_CHAT_API", "claude-sonnet-5-5")
 MODEL_EXTRACT_API = os.environ.get("MODEL_EXTRACT_API", "claude-haiku-4-5-20251001")
-MODEL_SAGA_API = os.environ.get("MODEL_SAGA_API", "claude-sonnet-4-6")
+MODEL_SAGA_API = os.environ.get("MODEL_SAGA_API", "claude-sonnet-5-5")
 
 if BRIDGE_BACKEND == "api" and not ANTHROPIC_API_KEY:
     raise RuntimeError("BRIDGE_BACKEND=api kraver ANTHROPIC_API_KEY i .env")
