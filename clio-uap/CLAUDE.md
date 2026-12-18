@@ -1,6 +1,27 @@
 # clio-uap
 
-UAP Tracking — migration och CLI för Notion → Odoo 18 + Neo4j + Qdrant, samt videoanalys av slow-motion-inspelningar.
+UAP Tracking — import, berikning och analys av UAP-observationer i Odoo 19.
+
+## Arkitektur
+
+**Syfte:** Bygga en vetenskaplig encounter-databas från globala källor (NUFORC, CUAP, GEIPAN, AFU m.fl.).
+
+**Dataflöde:**
+```
+Externa databaser (CSV/API)
+    → uap.report          (staging — rå import, en rad per original-post)
+    → uap.encounter       (kanonisk observation, berikad med ETH-hypotes m.m.)
+    → uap.anomaly         (fenomenregister kopplat till encounters)
+    → Qdrant vigil_uap    (vektorindex för semantisk sökning)
+```
+
+**Viktiga beslut:**
+- `uap.report.encounter_id` är FK — en encounter kan ha många reports (samma händelse i flera databaser)
+- `report.status = unlinked` tills det kopplas till en encounter
+- Berikning (ETH-hypotes, klassificering) sker på encounter-nivå, inte report
+- AFU-arkiv: stora volymer importeras direkt, inte via uap.report-staging
+
+**Öppen fråga (2026-12-13):** Ska `clio.media.article` vara navet även för UAP-media? Idag skapas uap.encounter separat från media-flödet.
 
 ## Modulöversikt
 

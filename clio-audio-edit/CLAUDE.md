@@ -100,7 +100,7 @@ pytest tests/unit/test_audio_edit_transcribe.py -v
 Täcker: `detect_language()`, `transcribe()` med `language="auto"` (svenska →
 KB-Whisper, övriga → fallback), explicit `language="sv"` oförändrat.
 
-## NCC
+## Verksamhetskontext
 
+Projektkort (syfte, status, öppna punkter): `C:\Users\fredr\Dropbox\projekt\Clio-projekt\Clio-Tools\Clio Audio Edit\CLIO.md`
 Kodord: `#audioedit`
-NCC: https://www.notion.so/33f67666d98a81b1ba81f1a7097820ee
