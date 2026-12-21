@@ -7,3 +7,5 @@ ollama>=0.3
 anthropic>=0.25
 notion-client>=2.0
 python-dotenv
+requests>=2.31
+beautifulsoup4>=4.12
