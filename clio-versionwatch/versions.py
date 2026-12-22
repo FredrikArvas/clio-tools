@@ -114,3 +114,4 @@ class Finding:
     notes: str = ""           # release notes till Claude-bedömningen
     context: str = ""         # vad tjänsten används till hos oss
     remind_days: int = 7
+    rank: int = 9             # sorteringsordning inom en rubrik (0 = mest akut), t.ex. Dependabot-allvarlighet

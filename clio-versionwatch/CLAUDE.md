@@ -19,7 +19,7 @@ python vwatch.py --dry-run --assess        # med Claude-bedömning
 python vwatch.py --only Qdrant --dry-run   # en tjänst
 python vwatch.py                           # skarpt (det timern kör)
 python vwatch.py --force --no-mail         # rapportera allt igen (ignorera state), inget mail
-python -m pytest tests -v                  # 59 tester, ingen server/nätverk behövs
+python -m pytest tests -v                  # 68 tester, ingen server/nätverk behövs
 ```
 
 **Schemaläggning:** `clio-versionwatch.timer` dagligen 06:45 (efter vigil-digest 06:30, före agent-job 07:05).
@@ -48,10 +48,21 @@ Verifierat 2026-12-22: alla probes ger version på EliteDesk; endoflife.date sak
 | `next_branch` | ny huvudgren uppströms (Odoo 20.0) | 90 dagar |
 | `git_behind` | serverns checkout ligger efter origin | 3 dagar |
 | `pip` | Python-paket med ny huvudversion (max 1 gång/vecka) | 7 dagar |
+| `dependabot_alert` | öppen Dependabot-säkerhetsalert, grupperad per paket | kritisk 3 / hög 7 / medel 14 / låg 30 dagar |
+| `dependabot_pr` | öppen Dependabot-PR som inte redan nämns i ett alert-fynd | 14 dagar |
 | `probe_error` | probe/uppström misslyckas **2 körningar i rad** | 7 dagar |
 
 Samma fynd (`key`) mailas inte igen förrän påminnelsetiden gått. När tjänsten uppdaterats försvinner fyndet och
 nyckeln glöms.
+
+## Dependabot (`dependabot.py`)
+
+Läser öppna alerts och Dependabot-PR:ar för alla icke-arkiverade repon under `github_owners` (registry.yaml) via
+serverns `gh` (inloggad som FredrikArvas, scope `repo` räcker — ingen extra token). Alerts grupperas per paket
+(11 alerts på phpspreadsheet = ett fynd med högsta fixversion och länk till matchande PR). Ingen Claude-bedömning:
+allvarlighet och fixversion kommer redan från GitHub. En kritisk alert sätter "KRITISK säkerhetsalert" i mailets ämne.
+Repon med avstängda alerts hoppas tyst över. Bara en `dependabot.yml` finns (clio-tools) — övriga repon ger alerts men inga version-PR:ar.
+Kör med `--only` hoppar över Dependabot.
 
 ## Gotchas
 

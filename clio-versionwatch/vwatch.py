@@ -36,6 +36,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import assess as assess_mod  # noqa: E402
 import checker  # noqa: E402
+import dependabot  # noqa: E402
 import extras  # noqa: E402
 import mailer  # noqa: E402
 import probes  # noqa: E402
@@ -114,6 +115,7 @@ def merge_duplicate_majors(findings: list[Finding]) -> list[Finding]:
 def collect(registry: dict, today: date, only: str | None = None,
             read: Callable = probes.read_version, fetch: Callable = upstream.fetch_upstream,
             git_check: Callable = extras.git_behind, pip_check: Callable = extras.pip_outdated,
+            dependabot_check: Callable = dependabot.check_all,
             state: dict | None = None, force: bool = False,
             now: datetime | None = None) -> tuple[list[Finding], list[str]]:
     findings: list[Finding] = []
@@ -145,6 +147,11 @@ def collect(registry: dict, today: date, only: str | None = None,
                 state_mod.mark_reported(state, [key], now or datetime.now())
             overview.append(f"  {env['name']:<26}{'pip':<16}"
                             f"{next((f.title.split(': ', 1)[1] for f in found if f.kind == 'pip'), 'inga stora lyft')}")
+    if not only:
+        found, summary = dependabot_check(registry, today)
+        findings.extend(found)
+        if summary:
+            overview.append(f"  {'Dependabot (GitHub)':<26}{'':<16}{summary}")
     return merge_duplicate_majors(findings), overview
 
 

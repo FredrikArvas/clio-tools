@@ -100,3 +100,10 @@ git_repos:
 python_envs:
   - name: clio-tools .venv
     python: /home/clioadmin/19.0/clio-tools/.venv/bin/python
+
+# Dependabot: öppna säkerhetsalerts (grupperade per paket) och öppna Dependabot-PR:ar, via serverns `gh`.
+# `github_owners` tar alla icke-arkiverade repon, så nya repon bevakas utan att registret ändras.
+github_owners:
+  - FredrikArvas
+github_repos: []             # enskilda repon utanför ägarna ovan, t.ex. "annan-org/repo"
+github_exclude: []           # repon att hoppa över, t.ex. "FredrikArvas/keds"

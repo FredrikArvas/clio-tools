@@ -365,6 +365,102 @@ def test_pip_outdated_only_major_lags():
     assert extras.pip_outdated("venv", "/py", TODAY, run=lambda argv, timeout=30: "[]") == []
 
 
+# ── dependabot ──────────────────────────────────────────────────────────────
+
+def _alert(number, severity, fix, summary="s", pkg="phpoffice/phpspreadsheet"):
+    return {"number": number, "dependency": {"package": {"ecosystem": "composer", "name": pkg}},
+            "security_advisory": {"severity": severity, "summary": f"{summary} {number}"},
+            "security_vulnerability": {"first_patched_version": {"identifier": fix} if fix else None}}
+
+
+def _pr(number, title, login="dependabot[bot]", created="2026-11-01T10:00:00Z"):
+    return {"number": number, "title": title, "user": {"login": login}, "created_at": created,
+            "html_url": f"https://github.com/o/r/pull/{number}"}
+
+
+def _gh(alerts=(), pulls=(), alerts_error=None):
+    def run(argv, timeout=30):
+        path = argv[2] if argv[:2] == ["gh", "api"] else ""
+        if "/dependabot/alerts" in path:
+            if alerts_error:
+                raise probes.ProbeError(alerts_error)
+            return json.dumps(list(alerts))
+        if "/pulls" in path:
+            return json.dumps(list(pulls))
+        if argv[:3] == ["gh", "repo", "list"]:
+            return "o/r1\no/r2\no/skip\n"
+        raise AssertionError(argv)
+    return run
+
+
+def test_dependabot_groups_alerts_per_package_and_links_pr():
+    from dependabot import check_repo
+    alerts = [_alert(1, "critical", "2.4.4"), _alert(2, "high", "2.4.8"), _alert(3, "high", "2.4.5"),
+              _alert(4, "medium", "2.4.5")]
+    pulls = [_pr(1, "Bump phpoffice/phpspreadsheet from 2.4.3 to 2.4.8")]
+    findings, n_alerts, n_prs = check_repo("o/r", TODAY, run=_gh(alerts, pulls))
+    assert (n_alerts, n_prs) == (4, 1)
+    assert len(findings) == 1                      # PR:en är redan nämnd i alert-fyndet
+    f = findings[0]
+    assert f.kind == "dependabot_alert" and f.rank == 0 and f.remind_days == 3
+    assert "kritisk 1, hög 2, medel 1" in f.title and "uppgradera till 2.4.8" in f.title and "PR #1 finns" in f.title
+    assert f.url.endswith("/pull/1") and f.detail.splitlines()[0].startswith("kritisk:")
+    assert f.key == "dep_alert:o/r:composer/phpoffice/phpspreadsheet:4:4"
+
+
+def test_dependabot_alert_without_fix_or_pr():
+    from dependabot import check_repo
+    findings, _, _ = check_repo("o/r", TODAY, run=_gh([_alert(7, "low", None)]))
+    assert "ingen fixad version än" in findings[0].title and "ingen PR finns" in findings[0].title
+    assert findings[0].remind_days == 30 and findings[0].url == "https://github.com/o/r/security/dependabot"
+
+
+def test_dependabot_pr_without_alert_is_reported_with_age_and_humans_ignored():
+    from dependabot import check_repo
+    pulls = [_pr(14, "chore(deps): Update yt-dlp requirement", created="2026-11-20T10:00:00Z"),
+             _pr(20, "Mitt eget förslag", login="FredrikArvas")]
+    findings, _, n_prs = check_repo("o/r", TODAY, run=_gh(pulls=pulls))
+    assert n_prs == 1 and len(findings) == 1
+    assert findings[0].kind == "dependabot_pr" and "öppen 32 dagar" in findings[0].title and findings[0].remind_days == 14
+
+
+def test_dependabot_disabled_alerts_is_silent_but_other_errors_are_findings():
+    from dependabot import check_repo
+    ok, _, _ = check_repo("o/r", TODAY, run=_gh(alerts_error="Dependabot alerts are disabled for this repository"))
+    assert ok == []
+    err, _, _ = check_repo("o/r", TODAY, run=_gh(alerts_error="HTTP 502"))
+    assert err[0].kind == "probe_error" and err[0].key == "dependabot_error:o/r"
+
+
+def test_dependabot_expand_repos_dedups_and_excludes():
+    from dependabot import expand_repos
+    registry = {"github_owners": ["o"], "github_repos": ["o/r1", "x/y"], "github_exclude": ["o/skip"]}
+    assert expand_repos(registry, run=_gh()) == ["o/r1", "x/y", "o/r2"]
+
+
+def test_dependabot_check_all_summary_and_noop():
+    from dependabot import check_all
+    assert check_all({}, TODAY) == ([], "")
+    registry = {"github_repos": ["o/r"]}
+    findings, summary = check_all(registry, TODAY, run=_gh([_alert(1, "high", "1.0")], [_pr(5, "Bump x")]))
+    assert summary == "1 repon: 1 alerts, 1 PR:ar" and {f.kind for f in findings} == {"dependabot_alert", "dependabot_pr"}
+
+
+def test_critical_dependabot_alert_shows_in_subject_and_body():
+    from dependabot import check_repo
+    findings, _, _ = check_repo("o/r", TODAY, run=_gh([_alert(1, "critical", "2.4.4")]))
+    assert "KRITISK säkerhetsalert" in report.subject(TODAY, findings, {})
+    assert "DEPENDABOT — SÄKERHETSALERTS" in report.build_body(TODAY, findings, {}, [])
+
+
+def test_collect_includes_dependabot_in_overview():
+    registry = {"github_repos": ["o/r"]}
+    findings, overview = vwatch.collect(registry, TODAY, dependabot_check=lambda reg, today: ([], "1 repon: 0 alerts, 0 PR:ar"))
+    assert any("Dependabot" in line and "0 alerts" in line for line in overview)
+    _, overview_only = vwatch.collect(registry, TODAY, only="x", dependabot_check=lambda reg, today: 1 / 0)
+    assert overview_only == []
+
+
 # ── hela flödet (collect + select_due) ──────────────────────────────────────
 
 REGISTRY = {

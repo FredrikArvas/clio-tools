@@ -10,6 +10,8 @@ from assess import Assessment
 from versions import Finding
 
 SECTIONS = (
+    ("dependabot_alert", "Dependabot — säkerhetsalerts"),
+    ("dependabot_pr", "Dependabot — öppna uppgraderingsförslag (PR)"),
     ("update", "Nya releaser (samma huvudversion)"),
     ("major", "Ny huvudversion finns"),
     ("eol", "Supportslut"),
@@ -35,6 +37,8 @@ def top_urgency(findings: list[Finding], assessments: dict[str, Assessment]) -> 
 def subject(today: date, findings: list[Finding], assessments: dict[str, Assessment]) -> str:
     top = top_urgency(findings, assessments)
     suffix = f", högsta brådska: {top}" if top else ""
+    if any(f.kind == "dependabot_alert" and f.rank == 0 for f in findings):
+        suffix += ", KRITISK säkerhetsalert"
     return f"Versionsbevakning {today.isoformat()}: {len(findings)} nytt{suffix}"
 
 
@@ -45,8 +49,8 @@ def _render_finding(finding: Finding, assessments: dict[str, Assessment]) -> lis
         lines.append(f"  Brådska: {found.urgency}. {found.summary}")
         if found.action:
             lines.append(f"  Åtgärd: {found.action}")
-    if finding.detail and finding.kind in ("pip", "stale"):
-        lines.append(f"  {finding.detail}")
+    if finding.detail and finding.kind in ("pip", "stale", "dependabot_alert"):
+        lines.extend(f"  {line}" for line in finding.detail.split("\n"))
     if finding.url:
         lines.append(f"  {finding.url}")
     return lines
@@ -57,7 +61,7 @@ def build_body(today: date, findings: list[Finding], assessments: dict[str, Asse
     lines = [f"Versionsbevakning för EliteDesk, {today.isoformat()}", ""]
     for kind, heading in SECTIONS:
         group = sorted((f for f in findings if f.kind == kind),
-                       key=lambda f: (URGENCY_ORDER[_urgency_of(f, assessments)], f.service))
+                       key=lambda f: (URGENCY_ORDER[_urgency_of(f, assessments)], f.rank, f.service))
         if not group:
             continue
         lines.append(heading.upper())
