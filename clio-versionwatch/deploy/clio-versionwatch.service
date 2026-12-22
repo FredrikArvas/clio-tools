@@ -1,0 +1,15 @@
+[Unit]
+Description=Clio Versionwatch — bevakar att tjänsterna på EliteDesk kör senaste release
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=clioadmin
+WorkingDirectory=/home/clioadmin/19.0/clio-tools/clio-versionwatch
+ExecStart=/home/clioadmin/19.0/clio-tools/.venv/bin/python vwatch.py
+# Måste vara > pip-kontroll (300 s) + Claude-bedömning (600 s) + nätverk. Vigil-digesten låg stilla i
+# två månader pga för kort timeout — räkna med marginal.
+TimeoutStartSec=1800
+StandardOutput=append:/home/clioadmin/logs/clio-versionwatch.log
+StandardError=append:/home/clioadmin/logs/clio-versionwatch.log

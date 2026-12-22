@@ -1,0 +1,12 @@
+[Unit]
+Description=Clio Versionwatch — dagligen 06:45
+
+[Timer]
+# Efter vigil-digesten (06:30), före clio-agent-job (07:05–07:25).
+OnCalendar=*-*-* 06:45:00
+RandomizedDelaySec=120
+# Har servern varit nere kl 06:45 körs den vid nästa uppstart.
+Persistent=true
+
+[Install]
+WantedBy=timers.target

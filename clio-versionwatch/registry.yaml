@@ -1,0 +1,102 @@
+# clio-versionwatch — vilka tjänster bevakas och hur.
+#
+# Per tjänst:
+#   probe     hur vi läser KÖRANDE version (docker_exec | docker_label | http | cmd), se probes.py
+#   upstream  var SENASTE release finns (github_release | github_tags | endoflife | github_branch), se upstream.py
+#   context   vad tjänsten används till hos oss — skickas till Claude-bedömningen
+# Jämförelsen sker mot samma huvudversion som vi kör. Ny huvudversion rapporteras separat, en gång.
+#
+# Flytande taggar (:latest) gör att `docker ps` inte säger något om versionen —
+# därför läses versionen alltid från den körande tjänsten eller image-labeln.
+
+host: 100.107.127.104        # {host} i http-probes (Rocket.Chat lyssnar bara på Tailscale-IP:n)
+
+services:
+  - name: Odoo 19
+    context: Odoo 19 med våra egna addons (odoo_bokio_api m.fl.); bokföring, rekrytering, UAP
+    probe:
+      type: docker_exec
+      container: odoo19-odoo-1
+      cmd: odoo --version
+      regex: 'Odoo Server (?P<version>\d+\.\d+)-(?P<build>\d{8})'
+    upstream:
+      type: github_branch        # Odoo Community har ingen release — rullande gren
+      repo: odoo/odoo
+      branch: "19.0"
+      next_branch: "20.0"
+    max_age_days: 60             # larma när bygget ligger >60 dagar efter grenens topp
+
+  - name: PostgreSQL (odoo19-db)
+    context: Databasen under Odoo 19
+    probe: {type: docker_exec, container: odoo19-db-1, cmd: postgres --version, regex: '(\d+\.\d+)'}
+    upstream: {type: endoflife, product: postgresql, cycle: "{major}"}
+
+  - name: PostgreSQL (odoo-db)
+    context: Databasen under äldre Odoo-instansen
+    probe: {type: docker_exec, container: odoo-db-1, cmd: postgres --version, regex: '(\d+\.\d+)'}
+    upstream: {type: endoflife, product: postgresql, cycle: "{major}"}
+
+  - name: PostgreSQL (matrix-db)
+    context: Databasen under Synapse (Matrix-test)
+    probe: {type: docker_exec, container: matrix-db-1, cmd: postgres --version, regex: '(\d+\.\d+)'}
+    upstream: {type: endoflife, product: postgresql, cycle: "{major}"}
+
+  - name: Neo4j
+    context: Grafdatabas för clio-graph och relationsdata
+    probe: {type: docker_exec, container: odoo-neo4j-1, cmd: neo4j --version, regex: '(\d+\.\d+\.\d+)'}
+    upstream: {type: endoflife, product: neo4j, cycle: "{major_minor}"}
+
+  - name: Qdrant
+    context: Vektordatabas för RAG (clio-rag, clio-rag-mcp, clio-vigil)
+    probe: {type: http, url: "http://127.0.0.1:6333/", json: version}
+    upstream: {type: github_release, repo: qdrant/qdrant}
+
+  - name: Ollama
+    context: Lokal AI — sammanfattningar i clio-vigil, klassificering, embeddings
+    probe: {type: cmd, cmd: ollama --version, regex: '(\d+\.\d+\.\d+)'}
+    upstream: {type: github_release, repo: ollama/ollama}
+
+  - name: Password Pusher
+    context: Delning av engångslösenord
+    probe: {type: docker_label, container: pwpush}
+    upstream: {type: github_release, repo: pglombardo/PasswordPusher}
+
+  - name: SQL Server (ssfta)
+    context: SSFTA-databasen (clio-odoo-ssfta)
+    probe:
+      type: docker_exec
+      container: ssfta-mssql
+      cmd: grep -h "Microsoft SQL Server" /var/opt/mssql/log/errorlog | tail -1
+      regex: '- (\d+\.\d+\.\d+\.\d+)'
+    upstream: {type: endoflife, product: mssqlserver, cycle: "{major_minor}"}
+
+  - name: Rocket.Chat
+    context: Chattest (ej produktion)
+    probe: {type: http, url: "http://{host}:3000/api/info", json: version}
+    upstream: {type: github_release, repo: RocketChat/Rocket.Chat}
+
+  - name: MongoDB (Rocket.Chat)
+    context: Databasen under Rocket.Chat
+    probe: {type: docker_exec, container: rocketchat-mongo-1, cmd: mongod --version, regex: 'db version v(\d+\.\d+\.\d+)'}
+    upstream: {type: endoflife, product: mongodb, cycle: "{major_minor}"}
+
+  - name: Synapse
+    context: Matrix-server (test)
+    probe: {type: docker_label, container: matrix-synapse-1}
+    upstream: {type: github_release, repo: element-hq/synapse}
+
+  - name: Element Web
+    context: Matrix-klient (test)
+    probe: {type: docker_label, container: matrix-element-1, regex: '(\d+\.\d+\.\d+)'}
+    upstream: {type: github_release, repo: element-hq/element-web}
+
+# Egna script: serverns git-checkout ska ligga i fas med origin (se "Ingen ocommittad kod på servern").
+git_repos:
+  - name: clio-tools (server)
+    path: /home/clioadmin/19.0/clio-tools
+    branch: "19.0"
+
+# Python-paket med ny huvudversion rapporteras högst en gång i veckan.
+python_envs:
+  - name: clio-tools .venv
+    python: /home/clioadmin/19.0/clio-tools/.venv/bin/python

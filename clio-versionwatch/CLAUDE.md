@@ -1,0 +1,75 @@
+# clio-versionwatch — CLAUDE.md
+
+Daglig bevakning av att tjänsterna på EliteDesk kör senaste release. Kodord (planerat): `vwatch`.
+
+## Flöde
+
+`registry.yaml` → **probe** läser körande version → **upstream** hämtar senaste release → **checker** jämför →
+nya fynd → **assess** låter Claude bedöma brådska → **mailer** skickar → **state** minns vad som rapporterats.
+
+Inga nya fynd = inget mail och inga Claude-tokens. Scriptet gör allt deterministiskt; Claude används bara
+för att tolka release notes.
+
+## Körning
+
+```bash
+cd ~/19.0/clio-tools/clio-versionwatch
+python vwatch.py --dry-run                 # visa rapport, ändra ingenting
+python vwatch.py --dry-run --assess        # med Claude-bedömning
+python vwatch.py --only Qdrant --dry-run   # en tjänst
+python vwatch.py                           # skarpt (det timern kör)
+python vwatch.py --force --no-mail         # rapportera allt igen (ignorera state), inget mail
+python -m pytest tests -v                  # 59 tester, ingen server/nätverk behövs
+```
+
+**Schemaläggning:** `clio-versionwatch.timer` dagligen 06:45 (efter vigil-digest 06:30, före agent-job 07:05).
+Unit-filer i `deploy/` — installeras med sudo (Fredrik):
+`sudo cp deploy/clio-versionwatch.{service,timer} /etc/systemd/system/ && sudo systemctl daemon-reload && sudo systemctl enable --now clio-versionwatch.timer`
+Logg: `~/logs/clio-versionwatch.log`. State: `~/logs/versionwatch_state.json`.
+
+## Registret (`registry.yaml`)
+
+Ny tjänst = nytt block. Probe-typer: `docker_exec`, `docker_label`, `http`, `cmd`. Upstream-typer: `github_release`,
+`github_tags`, `endoflife`, `github_branch`. `{host}` i URL = `host:` överst. Cykler för endoflife kan skrivas
+`{major}` / `{major_minor}` och fylls i från körande version. Regexet har en versionsgrupp; namngiven grupp
+`build` tolkas som byggdatum (Odoo).
+
+Verifierat 2026-12-22: alla probes ger version på EliteDesk; endoflife.date saknar produkten `odoo`
+(därför `github_branch` + `max_age_days` för Odoo, som inte har releaser utan en rullande gren).
+
+## Regler för fynd
+
+| Kind | När | Påminnelse |
+|---|---|---|
+| `update` | nyare release med samma huvudversion | 7 dagar |
+| `major` | nyare huvudversion finns | 30 dagar |
+| `eol` | supportslut inom 180 dagar | 30 dagar |
+| `stale` | rullande bygge > `max_age_days` efter grenen (Odoo) | 30 dagar |
+| `next_branch` | ny huvudgren uppströms (Odoo 20.0) | 90 dagar |
+| `git_behind` | serverns checkout ligger efter origin | 3 dagar |
+| `pip` | Python-paket med ny huvudversion (max 1 gång/vecka) | 7 dagar |
+| `probe_error` | probe/uppström misslyckas **2 körningar i rad** | 7 dagar |
+
+Samma fynd (`key`) mailas inte igen förrän påminnelsetiden gått. När tjänsten uppdaterats försvinner fyndet och
+nyckeln glöms.
+
+## Gotchas
+
+- **Flytande taggar** (`qdrant:latest`, `pwpush:latest`) säger inget — versionen läses alltid från tjänsten/labeln.
+- **Claude via prenumerationen:** `assess.py` använder `clio-research/claude_runner.py` (`claude -p`, tar bort
+  `ANTHROPIC_API_KEY`). Rollen `analyst` har inga verktyg — release notes är extern text och behandlas som data.
+  Serverns `~/.claude/CLAUDE.md` (tokenfot, skämt) kan läcka in i svaret; `parse_response` plockar därför ut JSON-listan
+  ur svaret. Kvotgräns eller fel ⇒ rapporten skickas ändå, med en rad om att bedömningen saknas.
+- **Mailfel** kraschar körningen (exit 1, ping `/fail`) och fynden markeras INTE som rapporterade ⇒ de kommer nästa dygn.
+- **Dödmansvakt:** sätt `VWATCH_PING_URL` (healthchecks.io) i `~/19.0/clio-tools/.env`. Pingas efter lyckad körning.
+- **GITHUB_TOKEN** (valfri, `.env`) höjer rate limit från 60/h; vi gör ~12 anrop per körning så det behövs normalt inte.
+- **Tailscale/ProtonVPN:** körs på servern själv, så ingen påverkan.
+- **Ingen ocommittad kod på servern:** ändra i worktree på `19.0`, pytest, push, `git pull --ff-only` på servern.
+- Rocket.Chat-proben går mot Tailscale-IP:n (porten är inte bunden till localhost). Byter servern IP → ändra `host:`.
+
+## Begränsningar (v0.1)
+
+- Rapporterar bara; uppgraderar aldrig något.
+- Egna Odoo-addons (`clio-odoo-addons`, `odoo_bokio_api`) bevakas inte — det är vår egen kod.
+- Matrix/Synapse-proben läser image-label (fungerar så länge imagen har `org.opencontainers.image.version`).
+- Docker-imagens digest-pinning (`@sha256`) ändras inte av oss: rapporten säger *att* en ny release finns, inte hur man drar den.
