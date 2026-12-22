@@ -65,16 +65,16 @@ services:
   - name: SQL Server (ssfta)
     context: SSFTA-databasen (clio-odoo-ssfta)
     probe:
-      type: docker_exec
+      type: docker_label
       container: ssfta-mssql
-      cmd: grep -h "Microsoft SQL Server" /var/opt/mssql/log/errorlog | tail -1
-      regex: '- (\d+\.\d+\.\d+\.\d+)'
+      label: com.microsoft.version
+      regex: '(\d+\.\d+\.\d+\.\d+)'
     upstream: {type: endoflife, product: mssqlserver, cycle: "{major_minor}"}
 
   - name: Rocket.Chat
     context: Chattest (ej produktion)
     containers: [rocketchat-rocketchat-1]
-    probe: {type: http, url: "http://{host}:3000/api/info", json: version}
+    probe: {type: cmd, cmd: "docker inspect rocketchat-rocketchat-1 --format {{.Config.Image}}", regex: ':(\d+\.\d+\.\d+)\s*$'}
     upstream: {type: github_release, repo: RocketChat/Rocket.Chat}
 
   - name: MongoDB (Rocket.Chat)
