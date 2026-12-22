@@ -105,4 +105,4 @@ till modulen).
 
 ## OS och göralista
 
-`os_checks.py` bevakar Ubuntu, kärna/omstart och NVIDIA-drivrutinen (sektionen `os:` i registry.yaml). Mailet slutar med sökvägen till göralistan (`goralista:` i registry.yaml) som en session kan köra.
+`os_checks.py` bevakar Ubuntu, kärna/omstart och NVIDIA-drivrutinen (sektionen `os:` i registry.yaml). Mailet slutar med sökvägen till göralistan (`goralista:` i registry.yaml) som en session kan köra (`GORALISTA.md`, ligger i denna katalog).

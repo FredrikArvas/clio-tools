@@ -79,8 +79,8 @@ def build_body(today: date, findings: list[Finding], assessments: dict[str, Asse
     lines.extend(overview)
     if todo_path:
         lines += ["", "GÖRALISTA — be en session köra uppgraderingarna:",
-                  f"  {todo_path}",
-                  f"  Säg t.ex.: \"Läs {todo_path} och arbeta av dagens versionsbevakningsmail.\""]
+                  f"  EliteDesk (ssh clioadmin@100.107.127.104): {todo_path}",
+                  f"  Säg t.ex.: \"Läs {todo_path} på EliteDesk och arbeta av dagens versionsbevakningsmail.\""]
     lines += ["", "Rapporterar bara nya fynd; ouppdaterade påminns efter 7–90 dagar beroende på typ.",
               "Källa: clio-versionwatch på EliteDesk."]
     return "\n".join(lines)

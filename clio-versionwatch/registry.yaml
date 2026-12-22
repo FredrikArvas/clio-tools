@@ -121,5 +121,5 @@ systemkarta:
 os:
   nvidia_min_driver: 570      # Ollamas CUDA kräver ≥570; GTX 1050 Ti (Pascal) stöds till och med gren 580
 
-# Göralistan som en session kan köra mot mailet. Visas längst ned i varje rapport.
-goralista: C:\Users\fredr\Dropbox\ftg\AIAB\versionwatch_goralista.md
+# Göralistan (på servern, i git) som en session kan köra mot mailet. Visas längst ned i varje rapport.
+goralista: /home/clioadmin/19.0/clio-tools/clio-versionwatch/GORALISTA.md
