@@ -19,7 +19,7 @@ python vwatch.py --dry-run --assess        # med Claude-bedömning
 python vwatch.py --only Qdrant --dry-run   # en tjänst
 python vwatch.py                           # skarpt (det timern kör)
 python vwatch.py --force --no-mail         # rapportera allt igen (ignorera state), inget mail
-python -m pytest tests -v                  # 90 tester, ingen server/nätverk behövs
+python -m pytest tests -v                  # 94 tester, ingen server/nätverk behövs
 ```
 
 **Schemaläggning:** `clio-versionwatch.timer` dagligen 06:45 (efter vigil-digest 06:30, före agent-job 07:05).
@@ -48,6 +48,10 @@ Verifierat 2026-12-22: alla probes ger version på EliteDesk; endoflife.date sak
 | `next_branch` | ny huvudgren uppströms (Odoo 20.0) | 90 dagar |
 | `git_behind` | serverns checkout ligger efter origin | 3 dagar |
 | `pip` | Python-paket med ny huvudversion (max 1 gång/vecka) | 7 dagar |
+| `os_apt` | väntande apt-paket (säkerhet → 3 dagar, annars 7), `os_checks.py` | 3/7 dagar |
+| `os_reboot` | omstart krävs | 3 dagar |
+| `os_driver` | nyare NVIDIA-drivrutin som stödjer kortet (aldrig 590+: Pascal) | 30 dagar |
+| `os_eol` | Ubuntu-supportslut inom 180 dagar | 30 dagar |
 | `dependabot_alert` | öppen Dependabot-säkerhetsalert, grupperad per paket | kritisk 3 / hög 7 / medel 14 / låg 30 dagar |
 | `dependabot_pr` | öppen Dependabot-PR som inte redan nämns i ett alert-fynd | 14 dagar |
 | `probe_error` | probe/uppström misslyckas **2 körningar i rad** | 7 dagar |
@@ -98,3 +102,7 @@ till modulen).
 - Egna Odoo-addons (`clio-odoo-addons`, `odoo_bokio_api`) bevakas inte — det är vår egen kod.
 - Matrix/Synapse-proben läser image-label (fungerar så länge imagen har `org.opencontainers.image.version`).
 - Docker-imagens digest-pinning (`@sha256`) ändras inte av oss: rapporten säger *att* en ny release finns, inte hur man drar den.
+
+## OS och göralista
+
+`os_checks.py` bevakar Ubuntu, kärna/omstart och NVIDIA-drivrutinen (sektionen `os:` i registry.yaml). Mailet slutar med sökvägen till göralistan (`goralista:` i registry.yaml) som en session kan köra.
