@@ -1,9 +1,69 @@
 version: 2
+
+# Dependabot för clio-tools. Varje modul har egen requirements.txt, så varje katalog måste listas
+# (en post med directory "/" täcker bara rotens requirements.txt). Ny modul med beroenden = lägg till katalogen här.
+# Minor- och patch-uppdateringar samlas i EN PR per vecka; major-uppdateringar får egna PR:ar så att
+# de kan testas var för sig. Versionwatch (clio-versionwatch) rapporterar öppna PR:ar och alerts i dagsmailet.
+
 updates:
   - package-ecosystem: "pip"
+    directories:
+      - "/"
+      - "/clio-afu"
+      - "/clio-agent-gmail"
+      - "/clio-agent-job"
+      - "/clio-agent-mail"
+      - "/clio-agent-odoo"
+      - "/clio-audio-edit"
+      - "/clio-bmc"
+      - "/clio-bridge-gsf"
+      - "/clio-core"
+      - "/clio-docs"
+      - "/clio-emailfetch"
+      - "/clio-fetch"
+      - "/clio-genealogy"
+      - "/clio-graph"
+      - "/clio-library"
+      - "/clio-narrate"
+      - "/clio-odoo-gsf"
+      - "/clio-partnerdb"
+      - "/clio-rag"
+      - "/clio-research"
+      - "/clio-transcribe"
+      - "/clio-uap"
+      - "/clio-versionwatch"
+      - "/clio-vigil"
+      - "/clio-vision"
+      - "/clio_odoo"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    open-pull-requests-limit: 10
+    labels:
+      - "dependencies"
+    groups:
+      python-minor-patch:
+        update-types:
+          - "minor"
+          - "patch"
+
+  - package-ecosystem: "npm"
+    directory: "/clio-docx"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    labels:
+      - "dependencies"
+    groups:
+      npm-minor-patch:
+        update-types:
+          - "minor"
+          - "patch"
+
+  - package-ecosystem: "docker"
     directory: "/"
     schedule:
       interval: "weekly"
+      day: "monday"
     labels:
       - "dependencies"
-
