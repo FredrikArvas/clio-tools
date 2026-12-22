@@ -38,6 +38,7 @@ import assess as assess_mod  # noqa: E402
 import checker  # noqa: E402
 import dependabot  # noqa: E402
 import extras  # noqa: E402
+import os_checks
 import mailer  # noqa: E402
 import probes  # noqa: E402
 import report  # noqa: E402
@@ -118,6 +119,7 @@ def collect(registry: dict, today: date, only: str | None = None,
             git_check: Callable = extras.git_behind, pip_check: Callable = extras.pip_outdated,
             dependabot_check: Callable = dependabot.check_all,
             sysmap_check: Callable = sysmap.check_all,
+            os_check: Callable = os_checks.check_os,
             state: dict | None = None, force: bool = False,
             now: datetime | None = None) -> tuple[list[Finding], list[str]]:
     findings: list[Finding] = []
@@ -154,6 +156,9 @@ def collect(registry: dict, today: date, only: str | None = None,
         findings.extend(found)
         if summary:
             overview.append(f"  {'Dependabot (GitHub)':<26}{'':<16}{summary}")
+        found, rows = os_check(registry.get("os"), today)
+        findings.extend(found)
+        overview.extend(rows)
         found, summary = sysmap_check(registry, today, state)
         findings.extend(found)
         if summary:
@@ -247,7 +252,7 @@ def _run(args) -> int:
 
     if due:
         subject = report.subject(today, due, assessments)
-        body = report.build_body(today, due, assessments, overview, assess_error)
+        body = report.build_body(today, due, assessments, overview, assess_error, todo_path=registry.get("goralista", ""))
     else:
         subject, body = "", "\n".join(["Inget nytt att rapportera.", "", *overview])
 

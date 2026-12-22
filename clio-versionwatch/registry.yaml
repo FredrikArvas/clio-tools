@@ -116,3 +116,10 @@ systemkarta:
   out: ~/logs/SYSTEMKARTA.md          # kan åsidosättas med VWATCH_MAP_OUT
   topology: topology.yaml
   ignore: []                          # containrar som får köra utan bevakning, t.ex. [hth-db]
+
+# Operativsystem, kärna och NVIDIA-drivrutin (os_checks.py). Inget att bevaka per tjänst — bara dessa trösklar.
+os:
+  nvidia_min_driver: 570      # Ollamas CUDA kräver ≥570; GTX 1050 Ti (Pascal) stöds till och med gren 580
+
+# Göralistan som en session kan köra mot mailet. Visas längst ned i varje rapport.
+goralista: C:\Users\fredr\Dropbox\ftg\AIAB\versionwatch_goralista.md

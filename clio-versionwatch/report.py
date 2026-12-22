@@ -18,6 +18,10 @@ SECTIONS = (
     ("eol", "Supportslut"),
     ("stale", "Rullande release ligger efter"),
     ("next_branch", "Ny huvudgren"),
+    ("os_reboot", "Ubuntu — omstart krävs"),
+    ("os_apt", "Ubuntu — väntande uppdateringar"),
+    ("os_driver", "NVIDIA-drivrutin"),
+    ("os_eol", "Ubuntu — supportslut"),
     ("git_behind", "Git-checkout ligger efter"),
     ("pip", "Python-beroenden"),
     ("probe_error", "Kontroller som misslyckades"),
@@ -50,7 +54,7 @@ def _render_finding(finding: Finding, assessments: dict[str, Assessment]) -> lis
         lines.append(f"  Brådska: {found.urgency}. {found.summary}")
         if found.action:
             lines.append(f"  Åtgärd: {found.action}")
-    if finding.detail and finding.kind in ("pip", "stale", "dependabot_alert"):
+    if finding.detail and finding.kind in ("pip", "stale", "dependabot_alert", "os_apt", "os_driver", "os_reboot"):
         lines.extend(f"  {line}" for line in finding.detail.split("\n"))
     if finding.url:
         lines.append(f"  {finding.url}")
@@ -58,7 +62,7 @@ def _render_finding(finding: Finding, assessments: dict[str, Assessment]) -> lis
 
 
 def build_body(today: date, findings: list[Finding], assessments: dict[str, Assessment],
-               overview: list[str], assess_error: str = "") -> str:
+               overview: list[str], assess_error: str = "", todo_path: str = "") -> str:
     lines = [f"Versionsbevakning för EliteDesk, {today.isoformat()}", ""]
     for kind, heading in SECTIONS:
         group = sorted((f for f in findings if f.kind == kind),
@@ -73,6 +77,10 @@ def build_body(today: date, findings: list[Finding], assessments: dict[str, Asse
         lines += [f"OBS: Claude-bedömningen saknas i dag ({assess_error}). Fynden ovan är ändå korrekta.", ""]
     lines.append("ÖVERSIKT — alla bevakade tjänster")
     lines.extend(overview)
+    if todo_path:
+        lines += ["", "GÖRALISTA — be en session köra uppgraderingarna:",
+                  f"  {todo_path}",
+                  f"  Säg t.ex.: \"Läs {todo_path} och arbeta av dagens versionsbevakningsmail.\""]
     lines += ["", "Rapporterar bara nya fynd; ouppdaterade påminns efter 7–90 dagar beroende på typ.",
               "Källa: clio-versionwatch på EliteDesk."]
     return "\n".join(lines)
