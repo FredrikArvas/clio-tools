@@ -11,6 +11,7 @@ from versions import Finding
 
 SECTIONS = (
     ("dependabot_alert", "Dependabot — säkerhetsalerts"),
+    ("drift", "Servern — avvikelser (systemkartan)"),
     ("dependabot_pr", "Dependabot — öppna uppgraderingsförslag (PR)"),
     ("update", "Nya releaser (samma huvudversion)"),
     ("major", "Ny huvudversion finns"),

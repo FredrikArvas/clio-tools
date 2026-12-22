@@ -19,7 +19,7 @@ python vwatch.py --dry-run --assess        # med Claude-bedömning
 python vwatch.py --only Qdrant --dry-run   # en tjänst
 python vwatch.py                           # skarpt (det timern kör)
 python vwatch.py --force --no-mail         # rapportera allt igen (ignorera state), inget mail
-python -m pytest tests -v                  # 68 tester, ingen server/nätverk behövs
+python -m pytest tests -v                  # 90 tester, ingen server/nätverk behövs
 ```
 
 **Schemaläggning:** `clio-versionwatch.timer` dagligen 06:45 (efter vigil-digest 06:30, före agent-job 07:05).
@@ -63,6 +63,20 @@ serverns `gh` (inloggad som FredrikArvas, scope `repo` räcker — ingen extra t
 allvarlighet och fixversion kommer redan från GitHub. En kritisk alert sätter "KRITISK säkerhetsalert" i mailets ämne.
 Repon med avstängda alerts hoppas tyst över. Bara en `dependabot.yml` finns (clio-tools) — övriga repon ger alerts men inga version-PR:ar.
 Kör med `--only` hoppar över Dependabot.
+
+## Systemkarta (`sysmap.py`, `topology.yaml`)
+
+`python vwatch.py --systemkarta [--out FIL]` (och varje dagskörning) läser av servern — docker (compose-projekt, image,
+portar), systemd (`clio-*` + ollama, timers med schema/nästa/senaste), cron, diskar och modulerna i repot — och skriver
+`~/logs/SYSTEMKARTA.md`: en Mermaid-bild + tabeller. **Redigera aldrig kartan för hand**; handskrivna samband (vem pratar
+med vem) står i `topology.yaml`, `verified: false` ritas streckat. Sätt `VWATCH_MAP_OUT` för annan utfil (t.ex. i Dropbox).
+
+Avvikelser (kind `drift`, kommer med i dagsmailet): `failed` systemd-enhet (påminnelse 3 d), container som var uppe men
+är nere/borta, **ny** container/enhet/timer sedan förra körningen, och körande container som **inte finns i registry.yaml**
+(`drift:uncovered`). Första körningen sparar bara en baslinje i state (`inventory`) och ger inga "ny"-fynd. Container som
+medvetet saknar bevakning läggs i `systemkarta.ignore:`; en container vars version läses via HTTP anges i `containers: [...]`
+på tjänsten i registret så att den räknas som bevakad. `VWATCH_REPO_ROOT` pekar ut repot för modullistan (default: föräldern
+till modulen).
 
 ## Gotchas
 

@@ -42,6 +42,7 @@ import mailer  # noqa: E402
 import probes  # noqa: E402
 import report  # noqa: E402
 import state as state_mod  # noqa: E402
+import sysmap  # noqa: E402
 import upstream  # noqa: E402
 from versions import Finding, parse_version  # noqa: E402
 
@@ -116,6 +117,7 @@ def collect(registry: dict, today: date, only: str | None = None,
             read: Callable = probes.read_version, fetch: Callable = upstream.fetch_upstream,
             git_check: Callable = extras.git_behind, pip_check: Callable = extras.pip_outdated,
             dependabot_check: Callable = dependabot.check_all,
+            sysmap_check: Callable = sysmap.check_all,
             state: dict | None = None, force: bool = False,
             now: datetime | None = None) -> tuple[list[Finding], list[str]]:
     findings: list[Finding] = []
@@ -152,6 +154,10 @@ def collect(registry: dict, today: date, only: str | None = None,
         findings.extend(found)
         if summary:
             overview.append(f"  {'Dependabot (GitHub)':<26}{'':<16}{summary}")
+        found, summary = sysmap_check(registry, today, state)
+        findings.extend(found)
+        if summary:
+            overview.append(f"  {'Systemkarta':<26}{'':<16}{summary}")
     return merge_duplicate_majors(findings), overview
 
 
@@ -186,6 +192,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--no-mail", action="store_true", help="skicka inget mail (state sparas ändå)")
     parser.add_argument("--force", action="store_true", help="ignorera state: rapportera alla fynd igen")
     parser.add_argument("--only", help="bara tjänster vars namn innehåller texten")
+    parser.add_argument("--systemkarta", action="store_true",
+                        help="skriv bara systemkartan (SYSTEMKARTA.md) och avvikelserna; inget mail, ingen state")
+    parser.add_argument("--out", help="utfil för --systemkarta (default ~/logs/SYSTEMKARTA.md)")
     parser.add_argument("-v", "--verbose", action="store_true")
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
@@ -215,6 +224,15 @@ def _run(args) -> int:
     now = datetime.now()
     today = now.date()
     state = state_mod.load()
+
+    if args.systemkarta:
+        if args.out:
+            os.environ["VWATCH_MAP_OUT"] = args.out
+        found, summary = sysmap.check_all(registry, today, state, now=now)
+        print(f"Systemkarta skriven till {sysmap.output_path(registry)} — {summary}")
+        for finding in found:
+            print(f"  • {finding.title}")
+        return 0
 
     findings, overview = collect(registry, today, only=args.only, state=state, force=args.force, now=now)
     due = select_due(findings, state, now, args.force)

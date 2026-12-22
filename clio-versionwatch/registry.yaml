@@ -48,6 +48,7 @@ services:
 
   - name: Qdrant
     context: Vektordatabas för RAG (clio-rag, clio-rag-mcp, clio-vigil)
+    containers: [qdrant]
     probe: {type: http, url: "http://127.0.0.1:6333/", json: version}
     upstream: {type: github_release, repo: qdrant/qdrant}
 
@@ -72,6 +73,7 @@ services:
 
   - name: Rocket.Chat
     context: Chattest (ej produktion)
+    containers: [rocketchat-rocketchat-1]
     probe: {type: http, url: "http://{host}:3000/api/info", json: version}
     upstream: {type: github_release, repo: RocketChat/Rocket.Chat}
 
@@ -107,3 +109,10 @@ github_owners:
   - FredrikArvas
 github_repos: []             # enskilda repon utanför ägarna ovan, t.ex. "annan-org/repo"
 github_exclude: []           # repon att hoppa över, t.ex. "FredrikArvas/keds"
+
+# Systemkarta: SYSTEMKARTA.md genereras vid varje körning (och med `vwatch.py --systemkarta`).
+# Avvikelser (ny/nere/failed/obevakad container) går in i dagsmailet. Sambanden i bilden står i topology.yaml.
+systemkarta:
+  out: ~/logs/SYSTEMKARTA.md          # kan åsidosättas med VWATCH_MAP_OUT
+  topology: topology.yaml
+  ignore: []                          # containrar som får köra utan bevakning, t.ex. [hth-db]

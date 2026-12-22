@@ -1,0 +1,35 @@
+# Handskrivna samband för systemkartan (sysmap.py). Allt annat i kartan avläses automatiskt från servern.
+#
+# from/to  = containernamn, systemd-enhet (t.ex. clio-vigil.service) eller ett namn under `external`.
+# verified = true om sambandet står i modulens dokumentation eller har setts i drift; false ritas streckat.
+# Samband vars ena ände inte finns på servern hoppas över tyst.
+
+external:
+  Claude: "Claude (claude -p, prenumeration)"
+  GitHub: "GitHub (releaser, Dependabot)"
+  Mail: "Mail (IMAP/SMTP)"
+  Anthropic: "Anthropic API"
+
+edges:
+  # Docker-stackar (compose)
+  - {from: odoo19-odoo-1, to: odoo19-db-1, label: databas}
+  - {from: rocketchat-rocketchat-1, to: rocketchat-mongo-1, label: databas}
+  - {from: matrix-synapse-1, to: matrix-db-1, label: databas}
+  - {from: matrix-element-1, to: matrix-synapse-1, label: klient}
+
+  # clio-vigil (clio-vigil/CLAUDE.md)
+  - {from: clio-vigil.service, to: qdrant, label: indexering}
+  - {from: clio-vigil.service, to: ollama.service, label: lokal sammanfattning}
+  - {from: clio-vigil.service, to: Claude, label: klassning}
+  - {from: clio-vigil.service, to: odoo19-odoo-1, label: Odoo-synk, verified: false}
+
+  # Övriga egna tjänster
+  - {from: clio-service.service, to: clio-mail.service, label: admin-API}
+  - {from: clio-mail.service, to: Mail}
+  - {from: clio-bridge-gsf.service, to: Anthropic, label: proxy}
+  - {from: clio-rag-mcp.service, to: qdrant, label: sök, verified: false}
+
+  # versionwatch
+  - {from: clio-versionwatch.service, to: GitHub}
+  - {from: clio-versionwatch.service, to: Claude, label: bedömning}
+  - {from: clio-versionwatch.service, to: Mail, label: rapport}
