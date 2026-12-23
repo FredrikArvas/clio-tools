@@ -74,3 +74,12 @@ Mailet "Versionsbevakning <datum>: N nytt" visar samma sak med brådska från Cl
 - Password Pusher-taggar saknar `v` (`2.20.3`, inte `v2.20.3`).
 - Rocket.Chats `/api/info` visar bara `9.1` — verifiera patchversion via image-taggen (versionwatch gör det nu).
 - `docker compose` för matrix/rocketchat/odoo: ändra bara `image:`/`.env`, rör inte volymer.
+
+## 8. Servicekonton och hemligheter (standard för alla nya tjänster, beslutat 2026-12-23)
+- **Ett servicekonto per syfte**, `svc-<kund>-<syfte>` (t.ex. `svc-uap-harvest`). Aldrig Fredriks personliga konto i automatik.
+- **En egen grupp per modul** med exakt det kontot behöver, definierad i modulens `security/` (XML-grupp + rader i `ir.model.access.csv`), inte som handklick i Odoo. Mall: `clio_uap/security/uap_security.xml` (grupp `group_uap_harvest`: läsa + skapa, ingen ändring/radering/admin). Verifiera efteråt med `check_access` som kontot och ett provskapande i `odoo shell` som rullas tillbaka.
+- **Hemligheter ligger bara i serverns minne** (`/run/clio-secrets/<namn>`, tmpfs). Huvudposten finns i lösenordsvalvet (RoboForm, mapp "Clio servicekonton"). Efter omstart/strömavbrott: kör `clio-core/clio-unseal.ps1` från din dator. Skripten läser med `clio_core.vault.get_secret(namn)` och stoppar tydligt när servern är förseglad. Aldrig i `.env`, aldrig i git, aldrig i logg.
+- Ny hemlighet: en rad i `clio-core/secrets.list` (bara namnet). Systemd-tjänsten får `ConditionPathExists=/run/clio-secrets/<namn>` och en `.path`-enhet (`PathChanged=`) som startar jobbet vid upplåsning (mall: `clio-uap/systemd/`).
+- Versionbevakningen larmar HÖG (`os_sealed`) när hemligheter i `secrets.list` saknas.
+- Fallgrop: PowerShell 5.1 lägger BOM/CRLF på text som pipas till ssh. `clio-unseal.ps1` skickar därför base64, och `get_secret` tål BOM.
+- Kvar att migrera: ~25 andra `clio-uap`-skript (enrich, bible, quality m.fl.) och rot-`.env` läser fortfarande `ODOO_PASSWORD` i klartext. Därefter rotera det gamla lösenordet (har legat i klartext och i Dropbox-backuper).
