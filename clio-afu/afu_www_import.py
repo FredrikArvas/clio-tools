@@ -216,17 +216,19 @@ def import_pages(uid, models, pages: list[dict], dry_run: bool) -> tuple[int, in
             continue
 
         ids_in_batch = [p["article_id"] for p in valid]
+        urls_in_batch = [p["url"] for p in valid]
         existing_records = _kw(
             models, uid, "clio.media.article", "search_read",
-            [[["article_id", "in", ids_in_batch]]],
-            {"fields": ["article_id"]},
+            [["|", ["article_id", "in", ids_in_batch], ["url", "in", urls_in_batch]]],
+            {"fields": ["article_id", "url"], "context": {"active_test": False}},
         )
-        existing_ids = {r["article_id"] for r in existing_records}
+        existing_ids = {r["article_id"] for r in existing_records if r["article_id"]}
+        existing_urls = {r["url"] for r in existing_records if r["url"]}
 
         to_create = [
             {k: v for k, v in p.items() if not k.startswith("_")}
             for p in valid
-            if p["article_id"] not in existing_ids
+            if p["article_id"] not in existing_ids and p["url"] not in existing_urls
         ]
         batch_skipped = len(valid) - len(to_create)
         skipped += batch_skipped
@@ -292,7 +294,7 @@ def main():
 
     print(f"\nKlart!")
     print(f"  Nya rader:  {inserted}")
-    print(f"  Hoppade:    {skipped} (article_id finns redan)")
+    print(f"  Hoppade:    {skipped} (article_id eller url finns redan)")
     print(f"  Fel:        {errors}")
 
 
