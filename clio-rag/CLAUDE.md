@@ -29,12 +29,41 @@ På EliteDesk är Qdrant (6333) och Ollama (11434) nåbara direkt via localhost 
 
 ## Collections
 
-| Collection    | Innehåll                        | Ingestion-skript     | Status     |
-|---------------|---------------------------------|----------------------|------------|
-| `clio_books`  | PDF-böcker och dokument         | `ingest.py`          | Aktiv      |
-| `clio_ncc`    | Notion Context Cards (NCC)      | `ingest_ncc.py`      | Aktiv      |
-| `clio_bible`  | 1917 års svenska bibeln         | `ingest_bible.py`    | Klar, ej indexerad |
-| `clio_minne`  | Personliga minnen (Ulrika)      | `ingest_minne.py`    | Aktiv      |
+Verksamhetsförteckning (innehåll, ägare, känslighet): `Dropbox\projekt\Clio-projekt\Clio-RAG\CLIO.md`.
+Tabellen nedan är avstämd mot Qdrant på EliteDesk 2026-12-23.
+
+**Embedding-dimension avgör om en samling går att söka.** 19.0 bäddar in med bge-m3 (1024). Samlingar med 1536
+dimensioner (OpenAI `text-embedding-3-small`) går inte att söka med `query.py` förrän de byggts om.
+
+### Sökbara (1024, bge-m3)
+
+| Collection            | Punkter | Ingestion-skript                | Anmärkning |
+|-----------------------|---------|---------------------------------|------------|
+| `clio_bible`          | 4 461   | `ingest_bible.py`               | 1917 års bibel |
+| `clio_forensic_bge`   | 261     | `ingest_forensic.py`            | Forensisk RAG-coach (kodord `psykrag`). Innehåller konfidentiella dokument |
+| `media_research`      | 3 574   | ej verifierat                   | |
+| `vigil_ufo`           | 18 408  | clio-vigil                      | |
+| `vigil_research`      | 2 380   | clio-vigil                      | |
+| `vigil_consciousness` | 1 337   | `clio-consciousness/ea_ingest.py` | |
+| `vigil_bashar`        | 89      | clio-vigil                      | |
+| `vigil_ai`            | 0       | clio-vigil                      | Tom |
+
+### Osökbara från 19.0 (1536, OpenAI)
+
+| Collection            | Punkter | Anmärkning |
+|-----------------------|---------|------------|
+| `clio_forensic`       | 264     | Gammal version av `clio_forensic_bge`. Backup, tas bort när den nya är godkänd |
+| `cap_ssf_behorighet`  | 279     | SSF. Används av `clio-agent-odoo` |
+| `cap_ssf_pmo`         | 211     | SSF, låg PII |
+| `mem_ssf`             | 1 151   | SSF, **hög PII**. Åtkomst styrs i `clio-agent-mail/handlers.py` |
+| `ssf_regler`          | 1 944   | SSF |
+| `barnpsyk`            | 10      | Syfte ej verifierat |
+| `vigil_uap_docs`      | 43      | UAP-dokument |
+
+### Finns i koden men inte på servern
+
+`clio_books` (`ingest.py`), `clio_ncc` (`ingest_ncc.py`) och `clio_minne` (`ingest_minne.py`) finns inte i Qdrant
+2026-12-23, men skripten och `config.py` refererar fortfarande till dem. Avgör om de ska byggas om eller tas bort ur koden.
 
 Skapa collection: `python -c "from config import create_X_collection; create_X_collection()"`
 
