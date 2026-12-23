@@ -4,7 +4,7 @@
 Filen ligger i git tillsammans med bevakningen — uppdatera den där, inte på något annat ställe.
 Sessionen ska själv hämta fynden (se "1. Hämta fynden"), gå igenom dem **en tjänst i taget** och följa rutinen för just den tjänsten nedan.
 
-Senast uppdaterad 2026-12-22, efter första omgången (alla tolv tjänster från den första bevakningen uppgraderades då).
+Senast uppdaterad 2026-12-23 (första omgången gjordes 2026-12-22) (alla tolv tjänster från den första bevakningen uppgraderades då).
 
 ## 0. Regler
 - Server: `clioadmin@100.107.127.104` (Tailscale; vid ProtonVPN använd LAN-IP 192.168.1.187). Kod i `~/19.0/clio-tools/`.

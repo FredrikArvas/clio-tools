@@ -323,7 +323,7 @@ def test_assess_nothing_to_do():
 def test_report_contains_assessment_and_overview():
     findings = [_finding()]
     assessments = {"update:Q:v1.21.0": assess.Assessment("hög", "Säkerhetsfix.", "Uppdatera i kväll.")}
-    assert report.subject(TODAY, findings, assessments) == "Versionsbevakning 2026-12-22: 1 nytt, högsta brådska: hög"
+    assert report.subject(TODAY, findings, assessments) == "🔴 HÖG · Versionsbevakning 2026-12-22: 1 nytt"
     body = report.build_body(TODAY, findings, assessments, ["  Qdrant   1.20.2   uppdatering"])
     assert "NYA RELEASER" in body and "Brådska: hög. Säkerhetsfix." in body and "Åtgärd: Uppdatera i kväll." in body
     assert "ÖVERSIKT" in body and "Qdrant   1.20.2" in body
@@ -576,3 +576,24 @@ def test_registry_file_is_valid():
         assert svc["upstream"]["type"] in up_types, svc["name"]
         if svc["upstream"]["type"] in ("github_release", "github_tags", "github_branch"):
             assert "/" in svc["upstream"]["repo"]
+
+
+def test_severity_without_assessment_is_derived_from_kind():
+    import report as rep
+    from versions import Finding
+    sec = Finding("os_apt", "Ubuntu", "k1", "Ubuntu: 3 paket väntar på uppdatering (varav 1 säkerhet)")
+    plain = Finding("os_apt", "Ubuntu", "k2", "Ubuntu: 3 paket väntar på uppdatering (varav 0 säkerhet)")
+    reboot = Finding("os_reboot", "Ubuntu", "k3", "Ubuntu: omstart krävs")
+    assert rep.severity(sec, {}) == "hög"
+    assert rep.severity(plain, {}) == "låg"
+    assert rep.severity(reboot, {}) == "medel"
+    assert rep.subject(TODAY, [plain, reboot], {}).startswith("🟡 MEDEL · ")
+    assert rep.subject(TODAY, [plain], {}).startswith("🟢 LÅG · ")
+
+
+def test_todo_stamp_reads_date_line_or_falls_back(tmp_path):
+    import report as rep
+    f = tmp_path / "g.md"
+    f.write_text("# x\nSenast uppdaterad 2026-12-22, efter första omgången\n", encoding="utf-8")
+    assert rep.todo_stamp(str(f)) == "2026-12-22"
+    assert rep.todo_stamp(str(tmp_path / "saknas.md")) == ""

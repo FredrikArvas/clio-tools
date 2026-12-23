@@ -27,6 +27,46 @@ SECTIONS = (
     ("probe_error", "Kontroller som misslyckades"),
 )
 URGENCY_ORDER = {"hög": 0, "medel": 1, "låg": 2, "": 3}
+SEVERITY_MARK = {"hög": "🔴", "medel": "🟡", "låg": "🟢"}
+SEVERITY_LABEL = {"hög": "HÖG", "medel": "MEDEL", "låg": "LÅG"}
+
+
+def severity(finding: Finding, assessments: dict[str, Assessment]) -> str:
+    """Allvarlighet hög|medel|låg. Claudes bedömning går först; saknas den (bara update/major bedöms)
+    härleds den deterministiskt från typen av fynd."""
+    found = assessments.get(finding.key)
+    if found and found.urgency in SEVERITY_MARK:
+        return found.urgency
+    kind = finding.kind
+    if kind == "dependabot_alert":
+        return "hög" if finding.rank <= 1 else "medel" if finding.rank == 2 else "låg"
+    if kind == "os_apt":
+        return "hög" if ", 0 säkerhet" not in finding.title and "varav 0 säkerhet" not in finding.title else "låg"
+    if kind in ("os_eol", "eol"):
+        return "hög" if "har passerat" in finding.title else "medel"
+    if kind in ("os_reboot", "stale", "probe_error", "drift"):
+        return "medel"
+    return "låg"
+
+
+def top_severity(findings: list[Finding], assessments: dict[str, Assessment]) -> str:
+    levels = [severity(f, assessments) for f in findings]
+    return min(levels, key=lambda u: URGENCY_ORDER[u]) if levels else ""
+
+
+def todo_stamp(path: str) -> str:
+    """Datum då göralistan senast uppdaterades: raden 'Senast uppdaterad YYYY-MM-DD', annars filens ändringsdatum."""
+    import re
+    from datetime import datetime
+    from pathlib import Path
+    try:
+        text = Path(path).read_text(encoding="utf-8")
+        found = re.search(r"Senast uppdaterad\s+(\d{4}-\d{2}-\d{2})", text)
+        if found:
+            return found.group(1)
+        return datetime.fromtimestamp(Path(path).stat().st_mtime).date().isoformat()
+    except OSError:
+        return ""
 
 
 def _urgency_of(finding: Finding, assessments: dict[str, Assessment]) -> str:
@@ -40,15 +80,16 @@ def top_urgency(findings: list[Finding], assessments: dict[str, Assessment]) -> 
 
 
 def subject(today: date, findings: list[Finding], assessments: dict[str, Assessment]) -> str:
-    top = top_urgency(findings, assessments)
-    suffix = f", högsta brådska: {top}" if top else ""
+    top = top_severity(findings, assessments)
+    mark = f"{SEVERITY_MARK[top]} {SEVERITY_LABEL[top]} · " if top else ""
+    suffix = ""
     if any(f.kind == "dependabot_alert" and f.rank == 0 for f in findings):
-        suffix += ", KRITISK säkerhetsalert"
-    return f"Versionsbevakning {today.isoformat()}: {len(findings)} nytt{suffix}"
+        suffix = ", KRITISK säkerhetsalert"
+    return f"{mark}Versionsbevakning {today.isoformat()}: {len(findings)} nytt{suffix}"
 
 
 def _render_finding(finding: Finding, assessments: dict[str, Assessment]) -> list[str]:
-    lines = [f"• {finding.title}"]
+    lines = [f"• {SEVERITY_MARK[severity(finding, assessments)]} {finding.title}"]
     found = assessments.get(finding.key)
     if found:
         lines.append(f"  Brådska: {found.urgency}. {found.summary}")
@@ -63,7 +104,11 @@ def _render_finding(finding: Finding, assessments: dict[str, Assessment]) -> lis
 
 def build_body(today: date, findings: list[Finding], assessments: dict[str, Assessment],
                overview: list[str], assess_error: str = "", todo_path: str = "") -> str:
-    lines = [f"Versionsbevakning för EliteDesk, {today.isoformat()}", ""]
+    top = top_severity(findings, assessments)
+    head = f"Versionsbevakning för EliteDesk, {today.isoformat()}"
+    if top:
+        head += f" — högsta allvarlighet: {SEVERITY_MARK[top]} {SEVERITY_LABEL[top]}"
+    lines = [head, "", "Förklaring: 🔴 hög (åtgärda snart)  🟡 medel (planera)  🟢 låg (rutin)", ""]
     for kind, heading in SECTIONS:
         group = sorted((f for f in findings if f.kind == kind),
                        key=lambda f: (URGENCY_ORDER[_urgency_of(f, assessments)], f.rank, f.service))
@@ -78,7 +123,9 @@ def build_body(today: date, findings: list[Finding], assessments: dict[str, Asse
     lines.append("ÖVERSIKT — alla bevakade tjänster")
     lines.extend(overview)
     if todo_path:
-        lines += ["", "GÖRALISTA — be en session köra uppgraderingarna:",
+        stamp = todo_stamp(todo_path)
+        stamp_txt = f" (uppdaterad {stamp})" if stamp else ""
+        lines += ["", f"GÖRALISTA{stamp_txt} — be en session köra uppgraderingarna:",
                   f"  EliteDesk (ssh clioadmin@100.107.127.104): {todo_path}",
                   f"  Säg t.ex.: \"Läs {todo_path} på EliteDesk och arbeta av dagens versionsbevakningsmail.\""]
     lines += ["", "Rapporterar bara nya fynd; ouppdaterade påminns efter 7–90 dagar beroende på typ.",
