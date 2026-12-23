@@ -41,3 +41,9 @@ def test_missing_and_list(tmp_path, monkeypatch):
     lst = tmp_path / "secrets.list"
     lst.write_text("# kommentar\na   # första\n\nb\n", encoding="utf-8")
     assert vault.read_secret_list(lst) == ["a", "b"]
+
+
+def test_bom_and_crlf_are_stripped(tmp_path, monkeypatch):
+    monkeypatch.setenv("CLIO_SECRETS_DIR", str(tmp_path))
+    (tmp_path / "svc-x").write_bytes("\ufeffl\u00f6sen\r\n".encode("utf-8"))
+    assert vault.get_secret("svc-x") == "l\u00f6sen"

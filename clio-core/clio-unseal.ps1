@@ -5,7 +5,7 @@
 .DESCRIPTION
   Huvudposterna ligger i lösenordsvalvet (RoboForm, mapp "Clio servicekonton").
   Skriptet frågar efter varje hemlighet som saknas på servern (dold inmatning) och skickar den över SSH
-  på stdin till /run/clio-secrets/<namn> (tmpfs, chmod 600). Värdet hamnar aldrig i kommandorad,
+  som base64 på stdin till /run/clio-secrets/<namn> (tmpfs, chmod 600). Värdet hamnar aldrig i kommandorad,
   shell-historik, logg eller på disk, och skrivs aldrig ut.
   Vilka namn som finns styrs av clio-tools/clio-core/secrets.list på servern (bara namn, aldrig värden).
 
@@ -20,7 +20,6 @@ param(
     [switch]$All
 )
 $ErrorActionPreference = "Stop"
-$OutputEncoding = [Text.UTF8Encoding]::new($false)   # stdin till ssh som UTF-8 (lösenord med å/ä/ö)
 $sshOpts = @("-o", "BatchMode=yes", "-o", "ConnectTimeout=10")
 $dir = "/run/clio-secrets"
 
@@ -54,14 +53,16 @@ foreach ($name in $todo) {
     try {
         $plain = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($bstr)
         if ([string]::IsNullOrWhiteSpace($plain)) { Write-Warning "Tomt värde, hoppar över $name"; $failed += $name; continue }
-        # install skriver atomärt med rätt rättigheter; värdet går bara via stdin.
-        $plain | & ssh @sshOpts $Server "umask 077 && install -m 600 /dev/stdin $dir/$name"
+        # Värdet skickas som base64 (ren ASCII) via stdin: PowerShell 5.1 lägger annars till BOM och CRLF
+        # och kan förvanska å/ä/ö. Servern avkodar och skriver filen med rättigheter 600.
+        $b64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($plain))
+        $b64 | & ssh @sshOpts $Server "umask 077 && base64 -d | install -m 600 /dev/stdin $dir/$name"
         if ($LASTEXITCODE -ne 0) { Write-Warning "Kunde inte skriva $name"; $failed += $name; continue }
         Write-Host "  ok: $name" -ForegroundColor Green
     }
     finally {
         [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstr)
-        $plain = $null; $secure.Dispose()
+        $plain = $null; $b64 = $null; $secure.Dispose()
     }
 }
 

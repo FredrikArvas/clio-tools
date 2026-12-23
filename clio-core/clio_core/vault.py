@@ -36,9 +36,14 @@ def _path(name: str) -> Path:
     return secrets_dir() / name
 
 
+def _clean(text: str) -> str:
+    """Ta bort BOM (U+FEFF) och avslutande radbrytning: transport via PowerShell/SSH kan lägga till dem."""
+    return text.lstrip("\ufeff").rstrip("\r\n")
+
+
 def has_secret(name: str) -> bool:
     try:
-        return bool(_path(name).read_text(encoding="utf-8").strip("\r\n"))
+        return bool(_clean(_path(name).read_text(encoding="utf-8")))
     except FileNotFoundError:
         return False
 
@@ -47,7 +52,7 @@ def get_secret(name: str) -> str:
     """Värdet för `name`. Stoppar med SealedError om servern är förseglad."""
     p = _path(name)
     try:
-        value = p.read_text(encoding="utf-8").rstrip("\r\n")
+        value = _clean(p.read_text(encoding="utf-8"))
     except FileNotFoundError:
         value = ""
     if not value:
