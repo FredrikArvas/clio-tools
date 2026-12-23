@@ -15,7 +15,7 @@ Samlar in UAP-rapporter från Wikipedia i tre faser:
     Hittar rätt kategori per språk utan hårdkodning.
     Traverserar och importerar fall dokumenterade endast lokalt.
 
-Dedup: source_ref = "WIKI-{lang}:{normalized_title}"
+Dedup: encounter_id = "WIKI-{lang}-{normalized_title}" (samma nyckel som de äldre posterna; fältet source_ref finns inte i Odoo 19)
 State:  .wiki_global_state.json (fas/progress tracking)
 
 Kör: python3 uap_import_wiki_global.py [--phase 1|2|3|all] [--dry-run] [--limit N]
@@ -136,7 +136,7 @@ def strip_wiki(text: str) -> str:
 
 
 def norm_title(title: str) -> str:
-    """Normaliserar artikeltitel för source_ref (ingen URL-encoding, inga mellanslag)."""
+    """Normaliserar artikeltitel för nyckeln (encounter_id) (ingen URL-encoding, inga mellanslag)."""
     return unicodedata.normalize("NFC", title.strip().replace(" ", "_"))
 
 
@@ -227,7 +227,7 @@ def _country_raw_to_region(raw: str, code_to_cid: dict) -> str | None:
 # ---------------------------------------------------------------------------
 
 def _load_odoo_lookups() -> tuple[dict, dict, int | None, int | None]:
-    """Hämtar landsnamn→ID, befintliga source_refs, WIKI-databas-ID."""
+    """Hämtar landsnamn→ID, befintliga WIKI-nycklar (encounter_id), WIKI-databas-ID."""
     # Länder
     countries = kw("res.country", "search_read", [[]], {"fields": ["id", "name", "code"], "limit": 300})
     name_to_cid: dict[str, int] = {}
@@ -235,11 +235,11 @@ def _load_odoo_lookups() -> tuple[dict, dict, int | None, int | None]:
     for c in countries:
         name_to_cid[c["name"].lower()] = c["id"]
         code_to_cid[c["code"].upper()]  = c["id"]
-    # Befintliga source_refs (för dedup)
+    # Befintliga WIKI-nycklar (för dedup)
     existing = kw("uap.encounter", "search_read",
-                  [[["source_ref", "like", "WIKI-"]]],
-                  {"fields": ["source_ref"], "limit": 50000})
-    existing_refs: set[str] = {e["source_ref"] for e in existing if e.get("source_ref")}
+                  [[["encounter_id", "like", "WIKI-"]]],
+                  {"fields": ["encounter_id"], "limit": 50000})
+    existing_refs: set[str] = {e["encounter_id"] for e in existing if e.get("encounter_id")}
     # WIKI-databas
     dbs = kw("uap.database", "search_read",
              [[["name", "=", "Wikipedia"]]], {"fields": ["id"], "limit": 1})
@@ -417,11 +417,18 @@ def run_phase1(dry_run: bool, limit: int, delay: float) -> int:
     if limit:
         rows = rows[:limit]
 
-    created = skipped = errors = 0
+    created = skipped = errors = bad_title = 0
     for row in rows:
-        source_ref = f"WIKI-en:{norm_title(row['wiki_title'] or row['title_en'])}"
+        enc_key = f"WIKI-en-{norm_title(row['wiki_title'] or row['title_en'])}"
 
-        if source_ref in existing_refs:
+        # Skydd: rå wikitext ([[Sida#ankare|Visningstext]]) i titeln = parserfel i masterlistan.
+        # Skapa aldrig en post med en sådan nyckel; logga och gå vidare.
+        if re.search(r"\[\[|\]\]|\||#", enc_key):
+            print(f"  [SKIPPAR] ogiltig titel (wikitext kvar): {enc_key[8:70]}")
+            bad_title += 1
+            continue
+
+        if enc_key in existing_refs:
             skipped += 1
             continue
 
@@ -429,10 +436,9 @@ def run_phase1(dry_run: bool, limit: int, delay: float) -> int:
         region = _country_raw_to_region(row["country_raw"], code_to_cid)
 
         vals: dict = {
-            "encounter_id":    str(uuid.uuid4()),
+            "encounter_id":    enc_key,
             "title_en":        row["title_en"],
             "date_observed":   row["date_str"],
-            "source_ref":      source_ref,
             "description_en":  row["description"],
         }
         if region:
@@ -453,7 +459,7 @@ def run_phase1(dry_run: bool, limit: int, delay: float) -> int:
             created += 1
         else:
             if _create_encounter(vals, dry_run=False):
-                existing_refs.add(source_ref)
+                existing_refs.add(enc_key)
                 created += 1
                 if created % 50 == 0:
                     print(f"  [{created} skapade, {skipped} skip, {errors} fel]", flush=True)
@@ -462,7 +468,7 @@ def run_phase1(dry_run: bool, limit: int, delay: float) -> int:
 
         time.sleep(delay * 0.1)  # Odoo-throttle (inte Wikipedia)
 
-    print(f"\n  Fas 1 klar: {created} skapade | {skipped} redan finns | {errors} fel")
+    print(f"\n  Fas 1 klar: {created} skapade | {skipped} redan finns | {bad_title} skippade (ogiltig titel) | {errors} fel")
     return created
 
 
@@ -556,8 +562,8 @@ def run_phase2(dry_run: bool, limit: int, delay: float) -> int:
     created = skipped = no_date = errors = 0
 
     for i, title in enumerate(all_pages_list, 1):
-        source_ref = f"WIKI-en:{norm_title(title)}"
-        if source_ref in existing_refs:
+        enc_key = f"WIKI-en-{norm_title(title)}"
+        if enc_key in existing_refs:
             skipped += 1
             continue
 
@@ -583,10 +589,9 @@ def run_phase2(dry_run: bool, limit: int, delay: float) -> int:
         # Land ur Wikipedia-koordinater eller kategori (bästa effort utan gissning)
         # Vi lämnar country_id tomt om vi inte kan härleda det säkert
         vals: dict = {
-            "encounter_id":   str(uuid.uuid4()),
+            "encounter_id":   enc_key,
             "title_en":       summary.get("title", title)[:200],
             "date_observed":  date_str,
-            "source_ref":     source_ref,
             "description_en": extract[:500],
             "research_notes": (
                 f"[SRC] Wikipedia Category:UFO sightings\n"
@@ -606,7 +611,7 @@ def run_phase2(dry_run: bool, limit: int, delay: float) -> int:
             created += 1
         else:
             if _create_encounter(vals, dry_run=False):
-                existing_refs.add(source_ref)
+                existing_refs.add(enc_key)
                 created += 1
                 if created % 20 == 0:
                     print(f"  [{i}/{len(all_pages_list)}] created={created} "
@@ -720,8 +725,8 @@ def run_phase3(dry_run: bool, limit: int, delay: float,
         created = skipped = no_date = 0
 
         for title in pages_list:
-            source_ref = f"WIKI-{lang}:{norm_title(title)}"
-            if source_ref in existing_refs:
+            enc_key = f"WIKI-{lang}-{norm_title(title)}"
+            if enc_key in existing_refs:
                 skipped += 1
                 continue
 
@@ -741,10 +746,9 @@ def run_phase3(dry_run: bool, limit: int, delay: float,
             coords   = summary.get("coordinates")
 
             vals: dict = {
-                "encounter_id":   str(uuid.uuid4()),
+                "encounter_id":   enc_key,
                 "title_en":       summary.get("title", title)[:200],
                 "date_observed":  date_str,
-                "source_ref":     source_ref,
                 "description_en": extract[:500],
                 "research_notes": (
                     f"[SRC] Wikipedia ({lang}) {local_cat}\n"
@@ -764,7 +768,7 @@ def run_phase3(dry_run: bool, limit: int, delay: float,
                 created += 1
             else:
                 if _create_encounter(vals, dry_run=False):
-                    existing_refs.add(source_ref)
+                    existing_refs.add(enc_key)
                     created += 1
                 else:
                     pass
