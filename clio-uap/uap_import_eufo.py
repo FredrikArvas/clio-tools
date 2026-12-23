@@ -27,8 +27,9 @@ load_dotenv(Path(__file__).parent / ".env", override=True)
 
 URL  = os.getenv("ODOO_URL", "http://localhost:8069")
 DB   = os.getenv("ODOO_DB", "uap")
-USER = os.getenv("ODOO_USER", "")
-PWD  = os.getenv("ODOO_PASSWORD", "")
+from clio_core.vault import get_secret  # hemlighet ur serverns minne, aldrig .env
+USER = os.getenv("UAP_HARVEST_USER", "svc-uap-harvest")
+PWD  = get_secret("svc-uap-harvest")
 
 EUFO_URL = "https://www.uapcheck.org/services/tables/index.php?id=UAP-251922&type=uaps"
 UA = "clio-uap/1.0 (EuroUFO Index importer)"
@@ -53,7 +54,7 @@ ORG_NAMES: dict[str, str] = {
 common = xmlrpc.client.ServerProxy(f"{URL}/xmlrpc/2/common")
 UID    = common.authenticate(DB, USER, PWD, {})
 if not UID:
-    sys.exit("Odoo-autentisering misslyckades")
+    sys.exit(f"Odoo-autentisering misslyckades: konto {USER!r} i db {DB!r} på {URL}")
 M = xmlrpc.client.ServerProxy(f"{URL}/xmlrpc/2/object")
 
 def kw(model, method, args, kwargs=None):

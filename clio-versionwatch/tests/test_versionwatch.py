@@ -488,7 +488,7 @@ def test_collect_end_to_end():
         return _up("v1.20.2", "v1.21.0")
 
     findings, overview = vwatch.collect(REGISTRY, TODAY, read=read, fetch=fetch,
-                                        git_check=lambda n, p, b: [])
+                                        git_check=lambda n, p, b: [], os_check=lambda cfg, today: ([], []))
     assert {f.kind for f in findings} == {"update", "probe_error"}
     assert any("Qdrant" in line and "uppdatering finns" in line for line in overview)
     assert any("Trasig" in line and "FEL" in line for line in overview)

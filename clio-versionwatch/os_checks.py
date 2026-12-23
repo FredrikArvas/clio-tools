@@ -15,7 +15,9 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import sys
 from datetime import date
+from pathlib import Path
 from typing import Callable
 
 from probes import ProbeError, run_command
@@ -107,6 +109,35 @@ def _check_nvidia(cfg: dict, run: Callable, findings: list[Finding], overview: l
     overview.append(f"  {'NVIDIA-drivrutin':<26}{version:<16}{note}")
 
 
+CORE_DIR = Path(__file__).resolve().parent.parent / "clio-core"
+SECRETS_LIST = CORE_DIR / "secrets.list"
+
+
+def _check_sealed(findings: list[Finding], overview: list[str], list_path: Path | None = None) -> None:
+    """Servern är 'förseglad' när hemligheter i tmpfs (clio_core.vault) saknas efter omstart/strömavbrott.
+    Utan secrets.list (t.ex. på annan dator) görs ingen kontroll."""
+    list_path = list_path or SECRETS_LIST
+    if not list_path.is_file():
+        return
+    sys.path.insert(0, str(CORE_DIR))
+    try:
+        from clio_core import vault
+        names = vault.read_secret_list(list_path)
+        missing = vault.missing_secrets(names)
+    finally:
+        sys.path.pop(0)
+    if missing:
+        findings.append(Finding(
+            "os_sealed", "Hemligheter", f"os_sealed:{','.join(sorted(missing))}",
+            f"Servern är förseglad: {len(missing)} av {len(names)} hemligheter saknas",
+            detail=", ".join(missing) + " — kör clio-unseal.ps1 från din dator (värdena finns i RoboForm). "
+                   "Tills dess kör de schemalagda jobben som behöver dem inte.",
+            remind_days=1, rank=0))
+        overview.append(f"  {'Hemligheter (tmpfs)':<26}{'FÖRSEGLAD':<16}saknas: {', '.join(missing)}")
+    else:
+        overview.append(f"  {'Hemligheter (tmpfs)':<26}{'upplåst':<16}alla {len(names)} finns")
+
+
 def check_os(cfg: dict | None, today: date, run: Callable = run_command) -> tuple[list[Finding], list[str]]:
     cfg = cfg or {}
     findings: list[Finding] = []
@@ -115,4 +146,5 @@ def check_os(cfg: dict | None, today: date, run: Callable = run_command) -> tupl
     _check_apt(run, findings, overview)
     _check_reboot(run, findings, overview)
     _check_nvidia(cfg, run, findings, overview)
+    _check_sealed(findings, overview)
     return findings, overview

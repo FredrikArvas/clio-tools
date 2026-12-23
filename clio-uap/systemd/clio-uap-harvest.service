@@ -1,5 +1,6 @@
 [Unit]
 Description=UAP Harvest — periodisk insamling av UAP-incidenter
+ConditionPathExists=/run/clio-secrets/svc-uap-harvest
 After=network-online.target
 Wants=network-online.target
 

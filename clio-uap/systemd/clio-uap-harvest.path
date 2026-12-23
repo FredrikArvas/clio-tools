@@ -1,0 +1,11 @@
+[Unit]
+Description=UAP Harvest — start när hemligheten läggs in (clio-unseal)
+
+[Path]
+# PathChanged (inte PathExists, som loopar): utlöses när clio-unseal skriver hemligheten
+# efter omstart, så att en körning som hoppades över medan servern var förseglad tas igen.
+PathChanged=/run/clio-secrets/svc-uap-harvest
+Unit=clio-uap-harvest.service
+
+[Install]
+WantedBy=multi-user.target
