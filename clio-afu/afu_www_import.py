@@ -160,7 +160,7 @@ def parse_html_file(html_path: Path) -> dict | None:
         "source":       "afu.se",
         "data_source":  "afu_www",
         "media_type":   "article",
-        "language":     "sv",
+        "language":     "en",
         "published":    published,
         "first_seen":   datetime.now(tz=timezone.utc).strftime("%Y-%m-%d %H:%M:%S"),
         "body":         body_text,
