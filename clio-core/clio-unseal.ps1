@@ -56,7 +56,8 @@ foreach ($name in $todo) {
         # Värdet skickas som base64 (ren ASCII) via stdin: PowerShell 5.1 lägger annars till BOM och CRLF
         # och kan förvanska å/ä/ö. Servern avkodar och skriver filen med rättigheter 600.
         $b64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($plain))
-        $b64 | & ssh @sshOpts $Server "umask 077 && base64 -d | install -m 600 /dev/stdin $dir/$name"
+        # tr -cd släpper BOM/CR/LF innan avkodning; skriver via temp-fil och vägrar tom hemlighet (annars blev filen 0 byte).
+        $b64 | & ssh @sshOpts $Server "umask 077 && tr -cd 'A-Za-z0-9+/=' | base64 -d > $dir/.$name.tmp && test -s $dir/.$name.tmp && mv $dir/.$name.tmp $dir/$name || { rm -f $dir/.$name.tmp; exit 1; }"
         if ($LASTEXITCODE -ne 0) { Write-Warning "Kunde inte skriva $name"; $failed += $name; continue }
         Write-Host "  ok: $name" -ForegroundColor Green
     }
