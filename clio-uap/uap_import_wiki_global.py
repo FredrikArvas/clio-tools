@@ -264,10 +264,30 @@ def _resolve_country(raw: str, name_to_cid: dict, code_to_cid: dict) -> int | No
     return None
 
 
+_ENC_FIELDS: set[str] | None = None
+_WARNED_FIELDS: set[str] = set()
+
+
+def _known_fields() -> set[str]:
+    """Fält som uap.encounter faktiskt har i den körande Odoo-versionen (hämtas en gång)."""
+    global _ENC_FIELDS
+    if _ENC_FIELDS is None:
+        _ENC_FIELDS = set(kw("uap.encounter", "fields_get", [], {"attributes": ["type"]}))
+    return _ENC_FIELDS
+
+
 def _create_encounter(vals: dict, dry_run: bool) -> bool:
-    """Skapar ett encounter. Returnerar True om skapat/simulerat."""
+    """Skapar ett encounter. Returnerar True om skapat/simulerat.
+    Fält som modellen inte har (schemaglapp mot Odoo 19: region, geo_lat, geo_lng) hoppas över och
+    loggas en gång per fält, så att en saknad kolumn inte stoppar hela importen."""
     if dry_run:
         return True
+    known = _known_fields()
+    for k in [k for k in vals if k not in known]:
+        if k not in _WARNED_FIELDS:
+            _WARNED_FIELDS.add(k)
+            print(f"  [VARNING] uap.encounter saknar fältet {k!r}: utelämnas i alla poster", flush=True)
+        vals.pop(k)
     try:
         kw("uap.encounter", "create", [vals])
         return True
