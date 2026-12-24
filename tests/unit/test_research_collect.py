@@ -157,7 +157,7 @@ def test_s1_merges_indexes_web_and_moves_mismatches(tmp_path):
     assert res.counts["web"] == 2 and res.counts["web_rejected"] == 3 and res.counts["mismatches"] == 1
 
     md = (tmp_path / "01_sources.md").read_text(encoding="utf-8")
-    assert "Saknas i CrossRef: DOI:n gick inte att slå upp i CrossRef" in md
+    assert "Saknas i CrossRef: DOI:n gick inte att slå upp i CrossRef eller DataCite" in md
     assert "| 3 | Nära men felträff | relevans |" in md
 
 

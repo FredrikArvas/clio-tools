@@ -368,18 +368,70 @@ def crossref_lookup(doi: str, get: Callable | None = None) -> dict | None:
     return crossref._normalize(item)
 
 
-def _raw_hit_from_find(item: dict, dois: set, urls: set, crossref_get=None) -> tuple[dict | None, str | None]:
-    """Råträff för ett webbfynd via DOI (CrossRef) eller URL. (None, skäl) om fyndet inte kan användas."""
+DATACITE_DOI = "https://api.datacite.org/dois/"
+_ZENODO_RE = re.compile(r"^https?://(?:www\.)?zenodo\.org/(?:records?|doi/10\.5281/zenodo\.)/?(\d+)", re.IGNORECASE)
+_DOI_URL_RE = re.compile(r"^https?://(?:dx\.)?doi\.org/(10\.\S+)$", re.IGNORECASE)
+
+
+def doi_from_url(url: str) -> str | None:
+    """DOI som går att läsa ut ur URL:en (doi.org-länk eller Zenodo-post), annars None."""
+    url = (url or "").strip()
+    m = _DOI_URL_RE.match(url)
+    if m:
+        return sm.normalize_doi(m.group(1))
+    m = _ZENODO_RE.match(url)
+    return f"10.5281/zenodo.{m.group(1)}" if m else None
+
+
+def datacite_lookup(doi: str, get: Callable | None = None) -> dict | None:
+    """Metadata för en DOI från DataCite (Zenodo, OSF, figshare m.fl. som CrossRef saknar)."""
+    if get is None:
+        import requests
+
+        def get(url):
+            try:
+                r = requests.get(url, timeout=CROSSREF_TIMEOUT)
+            except requests.RequestException as exc:
+                log.warning("[S1] DataCite-uppslag misslyckades: %s", redact(exc))
+                return None
+            return (r.json() or {}).get("data") if r.status_code == 200 else None
+    data = get(DATACITE_DOI + doi)
+    attrs = (data or {}).get("attributes") or {}
+    title = next((t.get("title") for t in attrs.get("titles") or [] if t.get("title")), None)
+    if not title:
+        return None
+    authors = [c.get("name") or " ".join(x for x in (c.get("givenName"), c.get("familyName")) if x)
+               for c in (attrs.get("creators") or [])[:5]]
+    abstract = next((d.get("description") for d in attrs.get("descriptions") or []
+                     if d.get("descriptionType") == "Abstract" and d.get("description")), None)
+    year = attrs.get("publicationYear")
+    return {"title": " ".join(title.split()), "authors": [a for a in authors if a],
+            "year": int(year) if str(year or "").isdigit() else None, "doi": doi,
+            "url": attrs.get("url"), "abstract": abstract, "database": "datacite",
+            "external_id": doi, "source_type": "rapport"}
+
+
+def _raw_hit_from_find(item: dict, dois: set, urls: set, crossref_get=None,
+                       datacite_get=None) -> tuple[dict | None, str | None]:
+    """Råträff för ett webbfynd via DOI (CrossRef, sedan DataCite) eller URL. DOI läses också ur
+    doi.org- och Zenodo-länkar. (None, skäl) om fyndet inte kan användas."""
     doi = sm.normalize_doi(item.get("doi")) if isinstance(item.get("doi"), str) else None
     url = str(item.get("url") or "").strip()
+    doi = doi or doi_from_url(url)
     if doi:
         if doi in dois:
             return None, "DOI finns redan i underlaget"
         raw = crossref_lookup(doi, crossref_get)
-        if not raw:
-            return None, "DOI:n gick inte att slå upp i CrossRef"
-        raw["database"] = "crossref"
-        return raw, None
+        if raw:
+            raw["database"] = "crossref"
+            return raw, None
+        # DataCite bara i drift eller när testet skickar en egen get
+        if datacite_get is not None or crossref_get is None:
+            raw = datacite_lookup(doi, datacite_get)
+            if raw:
+                return raw, None
+        if not url.startswith(("http://", "https://")):
+            return None, "DOI:n gick inte att slå upp i CrossRef eller DataCite"
     if not url.startswith(("http://", "https://")):
         return None, "varken DOI eller URL"
     if url.rstrip("/") in urls:
@@ -387,11 +439,12 @@ def _raw_hit_from_find(item: dict, dois: set, urls: set, crossref_get=None) -> t
     title = " ".join(str(item.get("title") or "").split())[:MAX_TITLE_CHARS]
     if not title:
         return None, "titel saknas"
-    return {"title": title, "database": "webb", "external_id": url, "url": url, "source_type": "webb"}, None
+    return {"title": title, "database": "webb", "external_id": url, "url": url, "source_type": "webb",
+            "doi": doi}, None
 
 
 def web_sources(finds: list, existing: list[dict], level: str, crossref_get=None,
-                current_year: int | None = None) -> tuple[list[dict], list[dict]]:
+                current_year: int | None = None, datacite_get=None) -> tuple[list[dict], list[dict]]:
     """Webbfynd → källor. Returnerar (nya källor utan n, avvisade fynd med skäl)."""
     dois = {s["doi"] for s in existing if s.get("doi")}
     urls = {(s.get("url") or "").rstrip("/") for s in existing if s.get("url")}
@@ -405,7 +458,7 @@ def web_sources(finds: list, existing: list[dict], level: str, crossref_get=None
         if role not in sm.ROLES or role == sm.ROLE_MISMATCH or not why:
             rejected.append({"find": item, "reason": "roll eller motivering saknas eller är felträff"})
             continue
-        raw, reason = _raw_hit_from_find(item, dois, urls, crossref_get)
+        raw, reason = _raw_hit_from_find(item, dois, urls, crossref_get, datacite_get)
         if raw is None:
             rejected.append({"find": item, "reason": reason})
             continue

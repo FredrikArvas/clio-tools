@@ -678,3 +678,34 @@ def test_saved_response_is_reused_and_unnumbered_filtered_sorts(tw_run_dir):
     draft = rw.analyse(tw_run_dir, tw.protocol(niva="delbar"), runner=runner, today=tw.TODAY, embed_fn=None)
     assert runner.calls == [] and draft.ok
     assert "| - | A |" in draft.markdown
+
+
+# ── Webbfynd: DOI ur Zenodo-länk, DataCite som reserv ─────────────────────────
+
+def test_web_find_zenodo_url_gets_datacite_metadata():
+    import collector
+    assert collector.doi_from_url("https://zenodo.org/records/10590202") == "10.5281/zenodo.10590202"
+    assert collector.doi_from_url("https://doi.org/10.31275/20222681") == "10.31275/20222681"
+    assert collector.doi_from_url("https://example.org/x") is None
+    seen = []
+
+    def dc_get(url):
+        seen.append(url)
+        return {"attributes": {"titles": [{"title": "Abilities and Limitations of Eyewitnesses"}],
+                               "creators": [{"name": "Rospars, Jean-Pierre"}], "publicationYear": 2014,
+                               "url": "https://zenodo.org/records/10590202",
+                               "descriptions": [{"descriptionType": "Abstract", "description": "Vittnen."}]}}
+    find = {"url": "https://zenodo.org/records/10590202", "title": "Abilities", "role": "direkt", "why": "vittnen"}
+    new, rejected = collector.web_sources([find], [], "delbar", crossref_get=lambda url: None, datacite_get=dc_get)
+    assert not rejected and seen == ["https://api.datacite.org/dois/10.5281/zenodo.10590202"]
+    src = new[0]
+    assert src["authors"] == ["Rospars, Jean-Pierre"] and src["year"] == 2014
+    assert src["doi"] == "10.5281/zenodo.10590202" and src["read_level"] == "sammanfattning"
+
+
+def test_web_find_unknown_doi_with_url_falls_back_to_url():
+    import collector
+    find = {"url": "https://zenodo.org/records/1", "title": "Rapport", "role": "analogi", "why": "x"}
+    new, rejected = collector.web_sources([find], [], "delbar", crossref_get=lambda url: None,
+                                          datacite_get=lambda url: None)
+    assert not rejected and new[0]["database"] == "webb" and new[0]["doi"] == "10.5281/zenodo.1"
