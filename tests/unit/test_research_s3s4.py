@@ -663,3 +663,18 @@ def test_http_doi_lookup_datacite_fallback_and_429_retry(monkeypatch):
     assert sess.urls[0] == sess.urls[1] and "api.datacite.org" in sess.urls[2]
     http = ref_checker.Http(session=Session([Resp(404), Resp(404)]))
     assert http.crossref("10.1/x")[0] == 404
+
+
+def test_saved_response_is_reused_and_unnumbered_filtered_sorts(tw_run_dir):
+    sm.write_filtered(tw_run_dir, [
+        tw.source(12, title="B", filtered={"stage": "relevans", "reason": "x"},
+                  relevance={"role": "felträff", "why": "x", "similarity": 0.3})])
+    data = json.loads((tw_run_dir / sm.FILTERED_FILE).read_text(encoding="utf-8"))
+    extra = dict(data["sources"][0], n=None, source_id="openalex:W99", title="A")
+    data["sources"].append(extra)
+    (tw_run_dir / sm.FILTERED_FILE).write_text(json.dumps(data), encoding="utf-8")
+    (tw_run_dir / "02_response_v1.txt").write_text(tw.response(), encoding="utf-8")
+    runner = tw.FakeRunner()
+    draft = rw.analyse(tw_run_dir, tw.protocol(niva="delbar"), runner=runner, today=tw.TODAY, embed_fn=None)
+    assert runner.calls == [] and draft.ok
+    assert "| - | A |" in draft.markdown

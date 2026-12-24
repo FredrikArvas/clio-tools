@@ -478,7 +478,8 @@ def render_appendix(view: dict, sources: list[dict], filtered: list[dict], cited
     lines += ["", "### Granskade källor som inte användes", ""]
     if rows:
         lines += ["| Nr | Titel | Skäl |", "|---|---|---|"]
-        lines += [f"| {n} | {_cell(t)} | {_cell(why)} |" for n, t, why in sorted(rows)]
+        rows.sort(key=lambda r: (r[0] is None, r[0] or 0, str(r[1] or "")))   # bortsorterade på likhet saknar n
+        lines += [f"| {n if n is not None else '-'} | {_cell(t)} | {_cell(why)} |" for n, t, why in rows]
     else:
         lines.append("Alla källor i underlaget används.")
     return "\n".join(lines) + "\n"
@@ -539,6 +540,21 @@ def _write_draft(run_dir: Path, version: int, view: dict, result: ClaudeResult, 
     return draft
 
 
+def _saved_response(run_dir: Path, version: int, model: str) -> ClaudeResult | None:
+    """Ett komplett sparat svar för utkastet (02_response_v<k>.txt med slutmarkör) när utkastet
+    inte skrevs klart, t.ex. efter ett avbrott i Python efter modellanropet. Återupptaget S2
+    behöver då inte anropa modellen igen."""
+    raw = Path(run_dir) / f"02_response_v{version}.txt"
+    draft = Path(run_dir) / f"02_draft_v{version}.md"
+    if draft.exists() or not raw.exists():
+        return None
+    text = raw.read_text(encoding="utf-8")
+    if MARK_REPORT not in text or MARK_END not in text:
+        return None
+    log.info("Återanvänder sparat svar %s (inget nytt modellanrop)", raw.name)
+    return ClaudeResult("ok", text=text, model=model, message="sparat svar återanvänt")
+
+
 def analyse(run_dir: Path, protocol: dict, runner: Callable = run_claude, version: int = 1,
             sources: list[dict] | None = None, prompts: dict | None = None,
             today: str | None = None, embed_fn="default") -> Draft:
@@ -550,8 +566,10 @@ def analyse(run_dir: Path, protocol: dict, runner: Callable = run_claude, versio
     filtered = load_filtered(run_dir)
     today = today or date.today().isoformat()
     model = MODEL_BY_LEVEL[view["level"]]
-    system, user = build_prompts(view, sources, prompts, select_texts(run_dir, view, sources, embed_fn))
-    result = runner(ROLE, user, model, run_dir, system_prompt=system)
+    result = _saved_response(run_dir, version, model)
+    if result is None:
+        system, user = build_prompts(view, sources, prompts, select_texts(run_dir, view, sources, embed_fn))
+        result = runner(ROLE, user, model, run_dir, system_prompt=system)
     return _write_draft(run_dir, version, view, result, sources, filtered, model, prompts, today)
 
 
@@ -574,7 +592,9 @@ def revise(run_dir: Path, protocol: dict, requirements: list[str], previous: int
         prev_report, prev_register = raw, {}
     system, user = build_prompts(view, sources, prompts, select_texts(run_dir, view, sources, embed_fn))
     user = build_revision_prompt(user, previous, requirements, prev_report, prev_register, prompts)
-    result = runner(ROLE, user, model, run_dir, system_prompt=system)
+    result = _saved_response(run_dir, previous + 1, model)
+    if result is None:
+        result = runner(ROLE, user, model, run_dir, system_prompt=system)
     return _write_draft(run_dir, previous + 1, view, result, sources, filtered, model, prompts, today)
 
 
