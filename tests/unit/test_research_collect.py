@@ -165,7 +165,9 @@ def test_prompt_has_sources_and_web_task(tmp_path):
     f = Fakes([reply(GOOD)])
     f.collect(tmp_path, protocol())
     prompt = f.prompts[0]
-    assert "[1] Nära källa ett (2014)" in prompt and "Utdrag 1" in prompt
+    assert "[1] Nära källa ett (2014)" in prompt
+    # Insamlaren ser nu det mest frågenära avsnittet ur den sparade fulltexten, inte fetch.excerpt.
+    assert "Mest frågenära avsnitt i fulltexten" in prompt and "Text för Nära källa ett" in prompt
     assert "Hynek 1972" in prompt and "https://example.org/rapport.pdf" in prompt
     assert "Google Scholar: Hynek review" in prompt and "högst 10 fynd" in prompt
     assert "Fjärran om fiskar" not in prompt

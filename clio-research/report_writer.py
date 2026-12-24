@@ -45,6 +45,7 @@ import yaml
 
 sys.path.insert(0, str(Path(__file__).parent))
 
+import passage_selector as ps  # noqa: E402
 import report_lint as rl  # noqa: E402
 import source_model as sm  # noqa: E402
 from claude_runner import MODEL_ANALYST, MODEL_ANALYST_QUICK, ClaudeResult, run_claude  # noqa: E402
@@ -70,7 +71,11 @@ MARK_REPORT = "<<<RAPPORT>>>"
 MARK_REGISTER = "<<<REGISTER>>>"
 MARK_END = "<<<SLUT>>>"
 
-EXCERPT_BUDGET_CHARS = 240_000     # totalt för alla fulltextutdrag i prompten
+# Fulltext i analytikerns prompt (passage_selector). Opus 5.5 har 1M tokens kontext
+# (≈ 2,5M tecken); 1M tecken text (≈ 400k tokens) lämnar plats för uppgift, sammanfattningar,
+# föregående utkast vid revision och svaret. Kan sänkas med miljövariabeln.
+ANALYST_TEXT_BUDGET = int(os.environ.get("CLIO_RESEARCH_ANALYST_TEXT_CHARS", 1_000_000))
+QUICK_TEXT_BUDGET = int(os.environ.get("CLIO_RESEARCH_QUICK_TEXT_CHARS", 300_000))   # snabb: Sonnet
 PROMPT_ROLES = ("direkt", "analogi", "bakgrund")
 STANCES = ("stödjer", "neutral", "avvisar")
 CODE_SECTIONS = ("metod", "källförteckning", "bilagor")
@@ -175,8 +180,28 @@ def _by_level(table: dict, level: str):
     return table.get(level, table.get("default"))
 
 
-def source_block(src: dict, excerpt_chars: int) -> str:
-    """Ett källblock i prompten: metadata, läsnivå, sammanfattning, citat och utdrag."""
+def text_budget(level: str) -> int:
+    return QUICK_TEXT_BUDGET if level == "snabb" else ANALYST_TEXT_BUDGET
+
+
+def queries_for(view: dict) -> list[str]:
+    """Huvudfrågan och delfrågorna, i den ordning passage_selector märker dem (A, B …)."""
+    return [view["question"]] + list(view["subquestions"])
+
+
+def select_texts(run_dir: Path, view: dict, sources: list[dict], embed_fn="default") -> dict:
+    """Urvalet ur kallor/ för analytikern (sparas i 02_passages.json)."""
+    try:
+        return ps.select_for_sources(run_dir, sources, queries_for(view), text_budget(view["level"]),
+                                     embed_fn=embed_fn)
+    except OSError as exc:
+        log.warning("Fulltexterna kunde inte läsas, bara sammanfattningar används: %s", exc)
+        return {}
+
+
+def source_block(src: dict, selection: "ps.Selection | None" = None) -> str:
+    """Ett källblock i prompten: metadata, läsnivå, sammanfattning, citat och text
+    (hela texten eller märkta utdrag ur kallor/)."""
     n = src["n"]
     src = {k: (" ".join(v.split()) if isinstance(v, str) and k not in ("abstract",) else v)
            for k, v in src.items()}
@@ -204,15 +229,20 @@ def source_block(src: dict, excerpt_chars: int) -> str:
         lines += [f"- \"{q['text']}\" ({q.get('where') or 'plats ej angiven'})" for q in quotes]
     fetch = src.get("fetch") or {}
     excerpt = (fetch.get("excerpt") or "").strip()
-    if excerpt and excerpt_chars > 0:
-        shown = excerpt[:excerpt_chars]
+    if selection is not None:
+        lines.append(ps.render_text_block(selection))
+    elif excerpt:
         total = fetch.get("chars") or len(excerpt)
-        lines += [f"Utdrag ur fulltexten ({len(shown)} av {total} tecken):", "<<<UTDRAG", shown, "UTDRAG>>>"]
+        lines += [f"UTDRAG ur fulltexten: {len(excerpt)} av {total} tecken (början och slutet; "
+                  "den sparade texten kunde inte läsas). Det som inte visas har du inte läst.",
+                  "<<<TEXT", excerpt, "TEXT>>>"]
     return "\n".join(lines)
 
 
-def build_prompts(view: dict, sources: list[dict], prompts: dict) -> tuple[str, str]:
-    """Systemprompt och användarprompt för första utkastet."""
+def build_prompts(view: dict, sources: list[dict], prompts: dict,
+                  selections: dict | None = None) -> tuple[str, str]:
+    """Systemprompt och användarprompt för första utkastet. `selections` är urvalet ur
+    kallor/ ({n: passage_selector.Selection}); utan det används fetch.excerpt."""
     level = view["level"]
     stance_values = '"stödjer" | "neutral" | "avvisar"' if view["hypothesis"] else "null"
     system = "\n\n".join(p for p in (
@@ -235,9 +265,11 @@ def build_prompts(view: dict, sources: list[dict], prompts: dict) -> tuple[str, 
         register_rule=prompts["register_rule"][level],
     ).strip()
 
-    with_text = [s for s in sources if (s.get("fetch") or {}).get("excerpt")]
-    per_source = EXCERPT_BUDGET_CHARS // max(1, len(with_text))
-    blocks = "\n\n".join(source_block(s, per_source) for s in sorted(sources, key=lambda s: s["n"]))
+    selections = selections or {}
+    blocks = "\n\n".join(source_block(s, selections.get(s["n"])) for s in sorted(sources, key=lambda s: s["n"]))
+    full = sum(1 for sel in selections.values() if sel.mode == ps.MODE_FULL)
+    text_note = (f"Texter: {full} källor med HELA TEXTEN och {len(selections) - full} med UTDRAG "
+                 "(märkta i varje block). Övriga källor har bara metadata och sammanfattning.")
 
     protocol_lines = [f"Protokoll: {view['id']}", f"Fråga: {view['question']}"]
     if view["title"]:
@@ -256,7 +288,7 @@ def build_prompts(view: dict, sources: list[dict], prompts: dict) -> tuple[str, 
     user = "\n\n".join([
         task,
         "## Protokoll\n\n" + "\n".join(protocol_lines),
-        f"## Källunderlag ({len(sources)} källor)\n\n" + blocks,
+        f"## Källunderlag ({len(sources)} källor)\n\n{text_note}\n\n" + blocks,
         f"Svara nu, med {MARK_REPORT} först och {MARK_END} sist.",
     ])
     return system, user
@@ -506,7 +538,7 @@ def _write_draft(run_dir: Path, version: int, view: dict, result: ClaudeResult, 
 
 def analyse(run_dir: Path, protocol: dict, runner: Callable = run_claude, version: int = 1,
             sources: list[dict] | None = None, prompts: dict | None = None,
-            today: str | None = None) -> Draft:
+            today: str | None = None, embed_fn="default") -> Draft:
     """Första utkastet: prompt ur protokoll och underlag, ett anrop, delat och sparat."""
     run_dir = Path(run_dir)
     view = protocol_view(protocol)
@@ -515,14 +547,14 @@ def analyse(run_dir: Path, protocol: dict, runner: Callable = run_claude, versio
     filtered = load_filtered(run_dir)
     today = today or date.today().isoformat()
     model = MODEL_BY_LEVEL[view["level"]]
-    system, user = build_prompts(view, sources, prompts)
+    system, user = build_prompts(view, sources, prompts, select_texts(run_dir, view, sources, embed_fn))
     result = runner(ROLE, user, model, run_dir, system_prompt=system)
     return _write_draft(run_dir, version, view, result, sources, filtered, model, prompts, today)
 
 
 def revise(run_dir: Path, protocol: dict, requirements: list[str], previous: int,
            runner: Callable = run_claude, sources: list[dict] | None = None,
-           prompts: dict | None = None, today: str | None = None) -> Draft:
+           prompts: dict | None = None, today: str | None = None, embed_fn="default") -> Draft:
     """Nytt utkast (previous + 1) som åtgärdar kravlistan. Läser föregående svar ur
     02_response_v<previous>.txt."""
     run_dir = Path(run_dir)
@@ -537,7 +569,7 @@ def revise(run_dir: Path, protocol: dict, requirements: list[str], previous: int
         prev_report, prev_register, _, _ = parse_response(raw)
     except ResponseError:
         prev_report, prev_register = raw, {}
-    system, user = build_prompts(view, sources, prompts)
+    system, user = build_prompts(view, sources, prompts, select_texts(run_dir, view, sources, embed_fn))
     user = build_revision_prompt(user, previous, requirements, prev_report, prev_register, prompts)
     result = runner(ROLE, user, model, run_dir, system_prompt=system)
     return _write_draft(run_dir, previous + 1, view, result, sources, filtered, model, prompts, today)

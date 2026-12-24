@@ -44,6 +44,7 @@ import yaml
 sys.path.insert(0, str(Path(__file__).parent))
 
 import credibility_scorer  # noqa: E402
+import passage_selector  # noqa: E402
 import relevance_filter  # noqa: E402
 import source_model as sm  # noqa: E402
 from claude_runner import MODEL_COLLECTOR, STATUS_LIMIT, ClaudeResult, run_claude  # noqa: E402
@@ -69,7 +70,13 @@ MAX_PHASE_BY_LEVEL = {"snabb": 2, "standard": 4, "delbar": 4}
 RESULT_FACTOR_BY_LEVEL = {"snabb": 0.5, "standard": 1.0, "delbar": 1.0}
 MAX_WEB_FINDS = {"snabb": 0, "standard": 10, "delbar": 20}
 MAX_TURNS_BY_LEVEL = {"snabb": 3, "standard": 40, "delbar": 60}
-PROMPT_EXCERPT_CHARS = 600
+# Insamlaren bedömer relevans på sammanfattning + det mest frågenära avsnittet i fulltexten.
+# 600 tecken räckte inte för att skilja en träff på en akronym från en verklig träff.
+# 1 800 tecken × 120 kandidater ≈ 220k tecken (≈ 60k tokens) lämnar gott om plats åt
+# webbsökningarna i Sonnet 4.6:s kontext.
+PROMPT_EXCERPT_CHARS = 1800
+PROMPT_EXCERPT_MIN_CHARS = 600
+PROMPT_LISTING_BUDGET = 220_000
 MAX_TITLE_CHARS = 300
 CROSSREF_WORK = "https://api.crossref.org/works/"
 CROSSREF_TIMEOUT = 20
@@ -243,20 +250,36 @@ def load_prompts(path: Path = PROMPTS_S1) -> dict:
     return yaml.safe_load(Path(path).read_text(encoding="utf-8"))
 
 
-def source_line(src: dict) -> str:
+def _squash(text: str | None) -> str:
+    return " ".join((text or "").split())
+
+
+def source_line(src: dict, run_dir: Path | None = None, queries: list[str] | None = None,
+                chars: int = PROMPT_EXCERPT_CHARS) -> str:
+    """En källa i insamlarens lista: metadata, sammanfattning och, när fulltext finns, det
+    avsnitt i texten som bäst matchar frågan (lexikalt, deterministiskt)."""
     authors = ", ".join(src.get("authors", [])[:3]) or "okänd upphovsperson"
-    text = ((src.get("fetch") or {}).get("excerpt") or src.get("abstract") or "").strip()
-    text = " ".join(text.split())[:PROMPT_EXCERPT_CHARS]
     parts = [f"[{src['n']}] {src['title']} ({src.get('year') or 'u.å.'}). {authors}.",
              f"Databas: {src['database']}. Läsnivå: {src['read_level']}."]
     if src.get("journal"):
         parts.append(f"Publicerad i: {src['journal']}.")
-    if text:
-        parts.append(f"Utdrag: {text}")
+    abstract = _squash(src.get("abstract"))
+    body = passage_selector.read_body(run_dir, src) if run_dir else ""
+    if body and queries:
+        head = abstract[:chars * 2 // 5] if abstract else _squash(body[:chars * 2 // 5])
+        best = _squash(passage_selector.best_passage(body, queries, chars - len(head)))
+        if head:
+            parts.append(f"{'Sammanfattning' if abstract else 'Textens början'}: {head}")
+        parts.append(f"Mest frågenära avsnitt i fulltexten ({len(body)} tecken totalt): {best}")
+    else:
+        text = abstract or _squash((src.get("fetch") or {}).get("excerpt"))
+        if text:
+            parts.append(f"Utdrag: {text[:chars]}")
     return " ".join(parts)
 
 
-def build_prompt(protocol: dict, level: str, sources: list[dict], prompts: dict) -> tuple[str, str]:
+def build_prompt(protocol: dict, level: str, sources: list[dict], prompts: dict,
+                 run_dir: Path | None = None) -> tuple[str, str]:
     q = protocol["question"]
     roles = "\n".join(f"  - {r}: {t}" for r, t in ROLE_TEXT.items())
     parts = [prompts["relevance_task"].format(roles=roles).strip()]
@@ -287,7 +310,11 @@ def build_prompt(protocol: dict, level: str, sources: list[dict], prompts: dict)
             lines.append("Söktjänster utan connector (sök där via webben):")
             lines += [f"- {t['database']}: {t['term']} ({t.get('purpose') or ''})" for t in protocol["web_targets"]]
 
-    listing = "\n".join(source_line(s) for s in sorted(sources, key=lambda s: s["n"])) or "(inga källor ur indexen)"
+    queries = [q["natural_language"]] + list(q.get("sub_questions") or [])
+    per_source = max(PROMPT_EXCERPT_MIN_CHARS,
+                     min(PROMPT_EXCERPT_CHARS, PROMPT_LISTING_BUDGET // max(1, len(sources))))
+    listing = "\n".join(source_line(s, run_dir, queries, per_source)
+                        for s in sorted(sources, key=lambda s: s["n"])) or "(inga källor ur indexen)"
     user = "\n\n".join(["\n\n".join(parts), "## Protokoll\n\n" + "\n".join(lines),
                         f"## Källor ur indexen ({len(sources)})\n\n" + listing])
     return prompts["collector_system"].strip(), user
@@ -414,7 +441,7 @@ def collect(run_dir: Path, protocol: dict, runner: Callable = run_claude, search
     cand = gather_candidates(run_dir, protocol, level, search_fn, embed_fn, fetch_fn, current_year)
     kept, dropped = cand["kept"], cand["dropped"]
 
-    system, user = build_prompt(protocol, level, kept, prompts)
+    system, user = build_prompt(protocol, level, kept, prompts, run_dir)
     result = CollectResult("error")
     verdicts, finds = _ask_collector(run_dir, level, kept, (system, user), prompts, runner, result)
     if verdicts is None:
