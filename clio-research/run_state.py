@@ -11,7 +11,11 @@ laddas in i `claude -p`-sessionerna:
         01_sources.md/.json   insamling
         02_draft_vN.md        utkast (alla versioner sparas)
         03_refcheck_vN.md     deterministisk referenskontroll
-        03_review_vN.md       granskning
+        03_refcheck_vN.json   samma, maskinläsbar (kravlistan)
+        03_review_vN.md/.json granskning (S3b)
+        03_requirements_vN.json  kravlistan som skickade utkast N tillbaka till S2
+        03_counter.md/.json   motbevisvarvet (B15, delbar)
+        04_delivery.json      leveransen (Word, kopia, Qdrant)
         final.md / final.docx
         run.log               steg, status och token-förbrukning
 
@@ -57,7 +61,9 @@ class RunState:
     status: str = "inbox"
     current_step: str = STEPS[0]
     draft_version: int = 0
-    revision_round: int = 0
+    revision_round: int = 0          # rapportkontrollens revisioner (per granskningsvarv)
+    review_round: int = 0            # revisioner efter S3a/S3b
+    counter_done: bool = False       # motbevisvarvet (B15) kört
     paused_step: str | None = None
     started: str = field(default_factory=lambda: _now())
     updated: str = field(default_factory=lambda: _now())

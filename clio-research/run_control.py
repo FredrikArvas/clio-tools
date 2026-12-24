@@ -31,7 +31,8 @@ def log_line(run_dir: Path, line: str) -> None:
 
 
 def start_run(protocol_ref: str, inbox_dir: Path | None = None, base: Path | None = None,
-              niva: str | None = None, now: datetime | None = None) -> tuple[rs.RunState, Path, dict]:
+              niva: str | None = None, now: datetime | None = None,
+              save_to: str | None = None) -> tuple[rs.RunState, Path, dict]:
     """Läs protokollet, skapa körkatalogen och spara det normaliserade protokollet.
 
     Raises:
@@ -45,6 +46,8 @@ def start_run(protocol_ref: str, inbox_dir: Path | None = None, base: Path | Non
         if niva not in pp.LEVELS:
             raise pp.ProtocolError([f"nivå {niva!r} är inte en av {', '.join(pp.LEVELS)}"], path)
         protocol["niva"] = niva
+    if save_to:
+        protocol["output"] = dict(protocol.get("output") or {}, save_to=save_to)
     run_id = f"{protocol['protocol_id']}_{(now or datetime.now()).strftime('%Y%m%d_%H%M%S')}"
     state, run_dir = rs.create_run(run_id, path, base or runs_dir())
     state.protocol_id = protocol["protocol_id"]

@@ -118,7 +118,7 @@ def test_approved_directly(env):
     log = log_text(run_dir)
     assert f"S1_collect/1  {MODEL_COLLECTOR}  in=1200  out=300" in log
     assert f"S2_analyse/v1  {MODEL_ANALYST}  in=5000  out=3000" in log
-    assert "ref_checker.py inte byggd" in log and "granskaren inte byggd" in log
+    assert "ingen referenskontroll konfigurerad" in log and "ingen granskare konfigurerad" in log
     assert SECRET not in log and "<kontaktadress>" in log
     assert state.usage["input_tokens"] == 6200
 

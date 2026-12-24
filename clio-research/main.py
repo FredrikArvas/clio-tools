@@ -2,7 +2,7 @@
 main.py — clio-research, kommandorad för research-pipeline v2.
 
 Användning (från clio-tools-roten):
-  python3 clio-research/main.py --protocol clio-research-021 [--niva snabb]
+  python3 clio-research/main.py --protocol clio-research-021 [--niva snabb] [--save-to KATALOG]
   python3 clio-research/main.py --list
   python3 clio-research/main.py --status clio-research-021_20261115_142300
   python3 clio-research/main.py --resume clio-research-021_20261115_142300 [--force]
@@ -40,10 +40,11 @@ logger = logging.getLogger("clio-research")
 
 # ── Kommandon ─────────────────────────────────────────────────────────────────
 
-def cmd_run(protocol_ref: str, niva: str | None = None, steps: Steps | None = None) -> int:
+def cmd_run(protocol_ref: str, niva: str | None = None, steps: Steps | None = None,
+            save_to: str | None = None) -> int:
     import protocol_parser as pp
     try:
-        state, run_dir, protocol = run_control.start_run(protocol_ref, niva=niva)
+        state, run_dir, protocol = run_control.start_run(protocol_ref, niva=niva, save_to=save_to)
     except (pp.ProtocolError, FileNotFoundError) as exc:
         print(str(exc), file=sys.stderr)
         return EXIT_PROTOCOL
@@ -91,7 +92,7 @@ def cmd_status(run_id: str) -> int:
 def _print_state(state: rs.RunState) -> None:
     last = state.history[-1]["note"] if state.history else ""
     print(f"{state.run_id}: {state.status} (steg {state.current_step}, utkast v{state.draft_version}, "
-          f"revisionsvarv {state.revision_round})")
+          f"granskningsvarv {state.review_round}, revisionsvarv {state.revision_round})")
     if last:
         print(f"  {last}")
     print(f"  tokens in={state.usage['input_tokens']} out={state.usage['output_tokens']}")
@@ -119,6 +120,9 @@ def main(argv: list[str] | None = None) -> int:
     group.add_argument("--resume", metavar="RUN_ID", help="Återuppta pausad eller avbruten körning")
     parser.add_argument("--niva", choices=("snabb", "standard", "delbar"), help="Skriver över protokollets nivå")
     parser.add_argument("--force", action="store_true", help="--resume även efter needs_human")
+    parser.add_argument("--save-to", metavar="KATALOG",
+                        help="Leveransmapp (t.ex. /mnt/wde2/Dropbox/.../21_UFO_klassificeringar); "
+                             "rapporten hamnar i KATALOG/v2_<datum>/")
     args = parser.parse_args(argv)
     _setup()
 
@@ -129,7 +133,7 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_status(args.status)
     if args.resume:
         return cmd_resume(args.resume, force=args.force)
-    return cmd_run(args.protocol, niva=args.niva)
+    return cmd_run(args.protocol, niva=args.niva, save_to=args.save_to)
 
 
 if __name__ == "__main__":

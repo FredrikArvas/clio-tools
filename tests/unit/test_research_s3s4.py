@@ -1,0 +1,560 @@
+"""
+test_research_s3s4.py — fulltext till analytikern (passage_selector), S3a (ref_checker),
+S3b (reviewer, counter_round), S4 (delivery), statusmail (notify) och hela flödet med
+granskning, revision och leverans. Inga nät- eller modellanrop.
+"""
+
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+HERE = Path(__file__).parent
+ROOT = HERE.parent.parent
+sys.path.insert(0, str(ROOT / "clio-research"))
+sys.path.insert(0, str(HERE))
+
+import counter_round  # noqa: E402
+import delivery  # noqa: E402
+import main  # noqa: E402
+import notify  # noqa: E402
+import passage_selector as ps  # noqa: E402
+import pipeline  # noqa: E402
+import ref_checker  # noqa: E402
+import report_writer as rw  # noqa: E402
+import reviewer  # noqa: E402
+import run_control  # noqa: E402
+import run_state as rs  # noqa: E402
+import source_model as sm  # noqa: E402
+import test_research_writer as tw  # noqa: E402
+from claude_runner import MODEL_ANALYST, MODEL_COLLECTOR, MODEL_REVIEWER, ClaudeResult  # noqa: E402
+
+
+# ── passage_selector ──────────────────────────────────────────────────────────
+
+def long_text():
+    paras = [f"Paragraph {i} about general background matters and history of the field." * 4 for i in range(60)]
+    paras[30] = "Witness reliability and classification categories were measured with inter-rater agreement. " * 4
+    paras[45] = "Spectral analysis of luminous phenomena in Hessdalen valley showed plasma signatures. " * 4
+    paras.append("Conclusions\n\nThe categories overlap in practice. " * 3)
+    paras.append("References\n\n[1] Someone (2001). A paper." * 20)
+    return "\n\n".join(paras)
+
+
+def test_short_text_is_shown_whole_and_marked():
+    sel = ps.select_passages(3, "Kort text om klassning.", ["klassning"], 10_000)
+    assert sel.mode == ps.MODE_FULL and sel.shown_chars == sel.total_chars
+    block = ps.render_text_block(sel)
+    assert block.startswith("HELA TEXTEN") and "Kort text om klassning." in block
+
+
+def test_long_text_gets_excerpts_per_subquestion_lexical():
+    text = long_text()
+    queries = ["Are classification categories reliable?", "inter-rater agreement witness reliability",
+               "spectral plasma Hessdalen"]
+    sel = ps.select_passages(4, text, queries, 9000, embed_fn=None)
+    assert sel.mode == ps.MODE_EXCERPT and sel.method == ps.METHOD_LEXICAL
+    assert sel.shown_chars <= 9000
+    joined = " ".join(p.text for p in sel.passages)
+    assert "inter-rater agreement" in joined and "Hessdalen" in joined
+    reasons = {p.reason for p in sel.passages}
+    assert "början" in reasons and "slutsats" in reasons and "delfråga A" in reasons
+    assert "[1] Someone" not in joined                       # litteraturlistan bort
+    block = ps.render_text_block(sel)
+    assert block.startswith("UTDRAG") and "tecken utelämnade" in block and "vald för: delfråga B" in block
+    # deterministiskt
+    assert ps.select_passages(4, text, queries, 9000).to_dict() == sel.to_dict()
+
+
+def test_embedding_used_and_failure_falls_back():
+    text = long_text()
+    queries = ["q1", "q2"]
+
+    def embed(texts):
+        return [[1.0, 0.0] if "Hessdalen" in t or t == "q1" else [0.0, 1.0] for t in texts]
+    sel = ps.select_passages(4, text, queries, 7000, embed, embed(queries))
+    assert sel.method == ps.METHOD_EMBED
+    assert any("Hessdalen" in p.text and p.reason == "huvudfrågan" for p in sel.passages)
+
+    def broken(texts):
+        raise RuntimeError("Ollama nere")
+    sel2 = ps.select_passages(4, text, queries, 7000, broken, [[1.0], [1.0]])
+    assert sel2.method == ps.METHOD_LEXICAL
+
+
+def test_allocate_water_fills_by_role():
+    alloc = ps.allocate({1: 1000, 2: 100_000, 3: 100_000}, {1: 3.0, 2: 3.0, 3: 1.0}, 60_000)
+    assert alloc[1] == 1000 and alloc[2] > alloc[3] and sum(alloc.values()) <= 60_000
+    assert sum(alloc.values()) > 59_000
+
+
+def test_select_for_sources_reads_kallor_and_caches(tmp_path):
+    (tmp_path / "kallor").mkdir()
+    header = "# [3] Titel\n\n- Källa: x\n\n---\n\n"
+    (tmp_path / "kallor" / "k03.md").write_text(header + long_text(), encoding="utf-8")
+    (tmp_path / "kallor" / "k07.md").write_text(header + "Kort fulltext.", encoding="utf-8")
+    srcs = [tw.source(3, text_path="kallor/k03.md"), tw.source(7, text_path="kallor/k07.md"), tw.source(9)]
+    calls = []
+
+    def embed(texts):
+        calls.append(len(texts))
+        return [[1.0, float(i % 3)] for i, _ in enumerate(texts)]
+    sel = ps.select_for_sources(tmp_path, srcs, ["fråga", "delfråga"], 8000, embed_fn=embed)
+    assert set(sel) == {3, 7} and sel[7].mode == ps.MODE_FULL and sel[3].mode == ps.MODE_EXCERPT
+    assert "# [3]" not in sel[7].passages[0].text                # rubrikhuvudet bort
+    assert (tmp_path / ps.CACHE_FILE).exists()
+    n_calls = len(calls)
+    again = ps.select_for_sources(tmp_path, srcs, ["fråga", "delfråga"], 8000, embed_fn=embed)
+    assert len(calls) == n_calls and again[3].to_dict() == sel[3].to_dict()
+
+
+def test_analyst_prompt_uses_full_text_and_labels(tw_run_dir):
+    runner = tw.FakeRunner(tw.response())
+    rw.analyse(tw_run_dir, tw.protocol(), runner=runner, today=tw.TODAY, embed_fn=None)
+    prompt = runner.calls[0]["prompt"]
+    assert "HELA TEXTEN" in prompt and tw.FULLTEXT_3 in prompt
+    assert "Texter: 1 källor med HELA TEXTEN och 0 med UTDRAG" in prompt
+    assert "UTDRAG betyder" in runner.calls[0]["system"]
+
+
+def test_analyst_prompt_budget_gives_excerpts(tw_run_dir, monkeypatch):
+    (tw_run_dir / "kallor" / "k03.md").write_text(long_text(), encoding="utf-8")
+    monkeypatch.setattr(rw, "ANALYST_TEXT_BUDGET", 5000)
+    runner = tw.FakeRunner(tw.response())
+    rw.analyse(tw_run_dir, tw.protocol(), runner=runner, today=tw.TODAY, embed_fn=None)
+    assert "UTDRAG ur fulltexten" in runner.calls[0]["prompt"]
+
+
+@pytest.fixture
+def tw_run_dir(tmp_path):
+    sm.write_sources(tmp_path, tw.make_sources())
+    (tmp_path / "kallor").mkdir()
+    (tmp_path / "kallor" / "k03.md").write_text(tw.FULLTEXT_3, encoding="utf-8")
+    return tmp_path
+
+
+# ── ref_checker ───────────────────────────────────────────────────────────────
+
+class FakeHttp:
+    def __init__(self, crossref=None, urls=None):
+        self.crossref_map = crossref or {}
+        self.urls = urls or {}
+        self.calls = []
+
+    def crossref(self, doi):
+        self.calls.append(("doi", doi))
+        return self.crossref_map.get(doi, (200, {"title": ["Titel " + doi.rsplit("/", 1)[1]]}, None))
+
+    def status(self, url):
+        self.calls.append(("url", url))
+        return self.urls.get(url, (200, None))
+
+
+def draft_md(run_dir):
+    runner = tw.FakeRunner(tw.response())
+    draft = rw.analyse(run_dir, tw.protocol(), runner=runner, today=tw.TODAY, embed_fn=None)
+    return draft
+
+
+def test_refcheck_pass_on_good_draft(tw_run_dir):
+    draft = draft_md(tw_run_dir)
+    http = FakeHttp(crossref={"10.1000/3": (200, {"title": ["Statistical analysis of UAP"]}, None),
+                              "10.1000/7": (200, {"title": ["The UFO Handbook"]}, None)})
+    res = ref_checker.check(tw_run_dir, draft.markdown, tw.make_sources(), draft.claims, 1, http=http)
+    assert res.status == "PASS", res.requirements()
+    assert (tw_run_dir / "03_refcheck_v1.md").exists() and (tw_run_dir / "03_refcheck_v1.json").exists()
+    assert ("doi", "10.1000/3") in http.calls
+
+
+def test_refcheck_must_for_invented_source_and_missing_entry(tw_run_dir):
+    draft = draft_md(tw_run_dir)
+    md = draft.markdown.replace("Klassningen beror på informationen i rapporterna [3].",
+                                "Klassningen beror på informationen i rapporterna [3] [42].")
+    claims = draft.claims + [{"id": "P9", "sources": [77], "status": "obelagt"}]
+    res = ref_checker.check(tw_run_dir, md, tw.make_sources(), claims, 1, network=False)
+    rules = {f.rule.split()[0] for f in res.must}
+    assert res.status == "REVISE" and {"K1", "K3"} <= rules
+    assert "77" in " ".join(res.requirements())
+
+
+def test_refcheck_network_findings_are_should_or_notes(tw_run_dir):
+    draft = draft_md(tw_run_dir)
+    srcs = tw.make_sources()
+    http = FakeHttp(crossref={"10.1000/3": (404, None, None),
+                              "10.1000/7": (200, {"title": ["Deep learning"]}, None)})
+    res = ref_checker.check(tw_run_dir, draft.markdown, srcs, draft.claims, 1, http=http)
+    assert res.status == "PASS"
+    rules = {f.rule.split()[0] for f in res.should}
+    assert {"K5", "K6"} <= rules
+    # URL utan DOI: 403 noteras, 404 BÖR, nätfel BÖR – aldrig MÅSTE
+    for s in srcs:
+        s["doi"] = None
+    http = FakeHttp(urls={"https://example.org/3": (403, None), "https://example.org/7": (None, "ConnectTimeout")})
+    res = ref_checker.check(tw_run_dir, draft.markdown, srcs, draft.claims, 2, http=http)
+    assert res.status == "PASS" and any("403" in n for n in res.notes)
+    assert any(f.rule.startswith("K7") for f in res.should)
+
+
+def test_refcheck_crossref_unreachable_is_note(tw_run_dir):
+    draft = draft_md(tw_run_dir)
+    http = FakeHttp(crossref={"10.1000/3": (None, None, "ConnectionError"),
+                              "10.1000/7": (None, None, "ConnectionError")})
+    res = ref_checker.check(tw_run_dir, draft.markdown, tw.make_sources(), draft.claims, 1, http=http)
+    assert res.status == "PASS" and not res.should and len(res.notes) == 2
+
+
+def test_refcheck_k8_belagt_on_unreadable_source(tw_run_dir):
+    draft = draft_md(tw_run_dir)
+    claims = [{"id": "P5", "sources": [9], "status": "belagt", "quote": "x"}]
+    res = ref_checker.check(tw_run_dir, draft.markdown, tw.make_sources(), claims, 1, network=False)
+    assert any(f.rule.startswith("K8") for f in res.must)
+
+
+# ── reviewer ──────────────────────────────────────────────────────────────────
+
+def review_json(verdict="PASS", reqs=(), read=(), include=()):
+    return "```json\n" + json.dumps({
+        "verdict": verdict, "summary": "Rapporten håller.", "requirements": list(reqs),
+        "claims_checked": [{"id": "P1", "result": "håller", "note": "Citatet finns."}],
+        "read_filtered": list(read), "include_sources": list(include)}, ensure_ascii=False) + "\n```"
+
+
+MUST_REQ = {"level": "MÅSTE", "point": 1, "place": "P2", "text": "Citatet stöder inte påståendet."}
+SHOULD_REQ = {"level": "BÖR", "point": 6, "place": "Motbild", "text": "Lägg till Rospars."}
+
+
+def test_parse_review_variants():
+    assert reviewer.parse_review(review_json())["verdict"] == "PASS"
+    assert reviewer.parse_review(review_json("PASS", [MUST_REQ]))["verdict"] == "REVISE"
+    assert reviewer.parse_review(review_json("FAIL"))["verdict"] == "FAIL"
+    for bad in ("inget json", review_json("KANSKE"), review_json("REVISE", [SHOULD_REQ]),
+                '{"verdict": "PASS", "requirements": [{"level": "KANSKE", "text": "x"}]}'):
+        with pytest.raises(reviewer.ReviewFormatError):
+            reviewer.parse_review(bad)
+
+
+def reviewed_run_dir(tw_run_dir):
+    draft_md(tw_run_dir)
+    filtered = [tw.source(12, title="Bortfiltrerad om klassning", text_path="kallor/k12.md",
+                          read_level="fulltext", read_note=None,
+                          filtered={"stage": "relevans", "reason": "Bedömd som felträff."},
+                          relevance={"role": "felträff", "why": "Annat ämne.", "similarity": 0.3})]
+    (tw_run_dir / "kallor" / "k12.md").write_text("Full text of a filtered classification study.", encoding="utf-8")
+    sm.write_filtered(tw_run_dir, filtered)
+    return tw_run_dir
+
+
+def test_review_prompt_contents_and_files(tw_run_dir):
+    run_dir = reviewed_run_dir(tw_run_dir)
+    runner = tw.FakeRunner(review_json("REVISE", [MUST_REQ, SHOULD_REQ]))
+    proto = tw.protocol(review_criteria=["Kontrollera GEIPAN-siffrorna."])
+    rev = reviewer.review(run_dir, proto, 1, 1, 2, runner=runner, embed_fn=None)
+    call = runner.calls[0]
+    assert call["role"] == "reviewer" and call["model"] == MODEL_REVIEWER
+    for part in ("<<<UTKAST", "Påståenderegistret", "Bortfiltrerad om klassning", "HELA TEXTEN",
+                 tw.FULLTEXT_3, "Kontrollera GEIPAN-siffrorna.", "Referenskontroll"):
+        assert part in call["prompt"], part
+    assert rev.status == "ok" and rev.verdict == "REVISE" and len(rev.must) == 1
+    assert rev.requirement_lines()[0].startswith("MÅSTE [granskning p1] P2")
+    assert (run_dir / "03_review_v1.md").read_text(encoding="utf-8").count("Citatet stöder inte") == 1
+
+
+def test_review_reads_filtered_in_second_pass_and_includes(tw_run_dir):
+    run_dir = reviewed_run_dir(tw_run_dir)
+    runner = tw.FakeRunner(review_json("PASS", read=[12]),
+                           review_json("REVISE", [MUST_REQ], include=[12, 99]))
+    rev = reviewer.review(run_dir, tw.protocol(), 1, 1, 2, runner=runner, embed_fn=None)
+    assert len(runner.calls) == 2
+    assert "Full text of a filtered classification study." in runner.calls[1]["prompt"]
+    assert rev.read_filtered == [12] and rev.include_sources == [12]       # 99 finns inte
+    moved = reviewer.include_filtered(run_dir, rev.include_sources, "test")
+    assert moved == [12]
+    assert 12 in {s["n"] for s in sm.read_sources(run_dir)}
+    assert sm.read_filtered(run_dir) == []
+    assert next(s for s in sm.read_sources(run_dir) if s["n"] == 12)["relevance"]["role"] == "direkt"
+
+
+def test_review_garbage_twice_is_error_and_limit_is_limit(tw_run_dir):
+    run_dir = reviewed_run_dir(tw_run_dir)
+    rev = reviewer.review(run_dir, tw.protocol(), 1, 1, 2, runner=tw.FakeRunner("x", "y"), embed_fn=None)
+    assert rev.status == "error" and "två gånger" in rev.message
+    limit = tw.FakeRunner("", status="limit")
+    rev = reviewer.review(run_dir, tw.protocol(), 1, 1, 2, runner=limit, embed_fn=None)
+    assert rev.status == "limit"
+
+
+# ── counter_round ─────────────────────────────────────────────────────────────
+
+def test_counter_round_adds_new_sources(tw_run_dir):
+    draft = draft_md(tw_run_dir)
+    reply = "```json\n" + json.dumps({
+        "motfynd": [
+            {"title": "Contre-exemple GEIPAN", "url": "https://geipan.fr/rapport", "doi": None,
+             "role": "direkt", "why": "Motsäger slutsatsen i P1.", "targets": ["P1"], "query": "geipan"},
+            {"title": "Statistical analysis of UAP", "url": "https://example.org/3", "doi": "10.1000/3",
+             "role": "direkt", "why": "Dubblett.", "query": "x"},
+        ],
+        "sokningar": [{"query": "geipan classification", "language": "fr", "where": "WebSearch",
+                       "result": "1 träff"}]}) + "\n```"
+    runner = tw.FakeRunner(reply)
+    fetched = []
+
+    def fetch(srcs, run_dir, level):
+        fetched.extend((s["n"], level) for s in srcs)
+        return srcs
+    res = counter_round.run(tw_run_dir, tw.protocol(), draft.markdown, draft.claims, runner=runner,
+                            fetch_fn=fetch, crossref_get=lambda url: None)
+    assert res.status == "ok" and [s["n"] for s in res.added] == [10]
+    assert runner.calls[0]["model"] == MODEL_COLLECTOR and runner.calls[0]["role"] == "collector"
+    assert "Kort svar" in runner.calls[0]["prompt"] and "Statistical analysis of UAP" in runner.calls[0]["prompt"]
+    assert fetched == [(10, "delbar")]
+    added = next(s for s in sm.read_sources(tw_run_dir) if s["n"] == 10)
+    assert added["phase_found"] == "motbevis"
+    md = (tw_run_dir / "03_counter.md").read_text(encoding="utf-8")
+    assert "geipan classification" in md and "DOI finns redan" in md
+
+
+def test_counter_round_bad_reply_is_error(tw_run_dir):
+    draft = draft_md(tw_run_dir)
+    res = counter_round.run(tw_run_dir, tw.protocol(), draft.markdown, draft.claims,
+                            runner=tw.FakeRunner("nej", "nej igen"))
+    assert res.status == "error" and len(sm.read_sources(tw_run_dir)) == 3
+
+
+# ── delivery ──────────────────────────────────────────────────────────────────
+
+def test_delivery_word_copy_and_qdrant(tw_run_dir, monkeypatch):
+    draft_md(tw_run_dir)
+    (tw_run_dir / "03_review_v1.md").write_text("# Granskning", encoding="utf-8")
+    monkeypatch.setenv("CLIO_DOCX_PROFILE", "research")
+    words, indexed = [], []
+
+    def word(md, level, profile, created):
+        words.append((md.name, level, profile))
+        out = md.with_suffix(".docx")
+        out.write_bytes(b"docx")
+        return out
+    target = tw_run_dir / "dropbox" / "21_UFO"
+    target.mkdir(parents=True)
+    proto = tw.protocol(niva="delbar", output={"save_to": str(target)})
+    res = delivery.deliver(tw_run_dir, proto, 1, "run1", word_fn=word,
+                           index_fn=lambda *a: indexed.append(a), today="2026-12-24")
+    assert words == [("final.md", "delbar", "research")]
+    assert res.copied_to == target / "v2_2026-12-24"
+    assert (res.copied_to / "clio-research-021.docx").exists()
+    assert (res.copied_to / "clio-research-021_granskning.md").exists()
+    assert indexed and res.indexed and not res.problems
+    assert json.loads((tw_run_dir / "04_delivery.json").read_text(encoding="utf-8"))["profile"] == "research"
+
+
+def test_delivery_tolerates_word_and_qdrant_failure(tw_run_dir):
+    draft_md(tw_run_dir)
+
+    def word(*a):
+        raise rw.WordError("node saknas")
+
+    def index(*a):
+        raise ConnectionError("Qdrant nere")
+    res = delivery.deliver(tw_run_dir, tw.protocol(), 1, "run1", word_fn=word, index_fn=index)
+    assert res.final_md.exists() and res.docx is None and not res.indexed
+    assert len(res.problems) == 2 and res.copied_to is None
+
+
+def test_delivery_save_to_from_outputpaths(tw_run_dir, monkeypatch):
+    root = tw_run_dir / "Dropbox"
+    (root / "projekt" / "21_UFO").mkdir(parents=True)
+    monkeypatch.setenv("CLIO_DROPBOX_ROOT", str(root))
+    (tw_run_dir / "protocol.md").write_text(
+        "## OUTPUTPATHS\n\n```\nRapport (Markdown):  Dropbox/projekt/21_UFO/clio-research-021.md\n```\n",
+        encoding="utf-8")
+    assert delivery.resolve_save_to(tw_run_dir, tw.protocol()) == root / "projekt" / "21_UFO"
+    (tw_run_dir / "protocol.md").write_text("Rapport (Markdown):  Dropbox/finns/inte/x.md\n", encoding="utf-8")
+    assert delivery.resolve_save_to(tw_run_dir, tw.protocol()) is None
+
+
+# ── notify ────────────────────────────────────────────────────────────────────
+
+def test_notify_disabled_and_missing_dir(monkeypatch, tmp_path):
+    monkeypatch.setenv("CLIO_RESEARCH_MAIL", "0")
+    assert notify.send_status("x", "y") is False
+    monkeypatch.setenv("CLIO_RESEARCH_MAIL", "1")
+    monkeypatch.setattr(notify, "mail_dir", lambda: None)
+    assert notify.send_status("x", "y") is False
+
+
+def test_notify_runs_subprocess_without_api_key(monkeypatch, tmp_path):
+    monkeypatch.setenv("CLIO_RESEARCH_MAIL", "1")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-hemlig")
+    monkeypatch.setattr(notify, "mail_dir", lambda: tmp_path)
+    att = tmp_path / "final.docx"
+    att.write_bytes(b"x")
+    seen = {}
+
+    class Done:
+        returncode, stderr = 0, ""
+
+    def run(cmd, cwd, env, **kw):
+        seen.update(cmd=cmd, cwd=cwd, env=env)
+        return Done()
+    assert notify.send_status("klar", "Rapporten är klar.", [att, tmp_path / "saknas.docx"], runner=run)
+    job = json.loads(seen["env"]["CLIO_MAIL_JOB"])
+    assert "ANTHROPIC_API_KEY" not in seen["env"] and seen["cwd"] == str(tmp_path)
+    assert job["subject"] == "[clio-research] klar" and job["attachments"] == [str(att)]
+    assert job["to"] == notify.RECIPIENT
+
+    class Fail:
+        returncode, stderr = 1, "SMTP-fel"
+    assert notify.send_status("x", "y", runner=lambda *a, **k: Fail()) is False
+
+
+# ── Hela flödet ───────────────────────────────────────────────────────────────
+
+class Runner:
+    """Svar per roll i tur och ordning."""
+
+    def __init__(self, **by_role):
+        self.by_role = {k: list(v) for k, v in by_role.items()}
+        self.calls = []
+
+    def __call__(self, role, prompt, model, workdir, system_prompt=None, **kw):
+        self.calls.append((role, model))
+        text = self.by_role[role].pop(0)
+        if text == "LIMIT":
+            return ClaudeResult("limit", message="You've hit your usage limit", model=model)
+        return ClaudeResult("ok", text=text, model=model, usage={"input_tokens": 10, "output_tokens": 5})
+
+
+class Collect:
+    def __call__(self, run_dir, protocol, runner=None):
+        import collector
+        sm.write_sources(run_dir, tw.make_sources())
+        (Path(run_dir) / "kallor").mkdir(exist_ok=True)
+        (Path(run_dir) / "kallor" / "k03.md").write_text(tw.FULLTEXT_3, encoding="utf-8")
+        return collector.CollectResult("ok", message="3 källor", counts={"sources": 3})
+
+
+class Notes:
+    def __init__(self):
+        self.sent = []
+
+    def __call__(self, subject, body, attachments=None):
+        self.sent.append((subject, attachments))
+        return True
+
+
+def flow_steps(runner, notes, counter=None, refcheck=None):
+    import functools
+    return main.Steps(
+        runner=runner, collect=Collect(),
+        analyse=functools.partial(rw.analyse, embed_fn=None), revise=functools.partial(rw.revise, embed_fn=None),
+        check=rw.check,
+        refcheck=refcheck or functools.partial(ref_checker.check, network=False),
+        review=functools.partial(reviewer.review, embed_fn=None),
+        counter=counter or (lambda run_dir, protocol, md, claims, runner: counter_round.CounterResult(
+            "ok", message="0 fynd", calls=[("S3b_counter/1", runner("collector", "", MODEL_COLLECTOR, run_dir))])),
+        deliver=lambda run_dir, protocol, version, run_id: delivery.deliver(
+            run_dir, protocol, version, run_id, word_fn=lambda *a: None, index_fn=lambda *a: None),
+        notify=notes)
+
+
+@pytest.fixture
+def env(tmp_path, monkeypatch):
+    inbox = tmp_path / "inbox"
+    inbox.mkdir()
+    runs = tmp_path / "runs"
+    monkeypatch.setenv("CLIO_RESEARCH_RUNS_DIR", str(runs))
+    monkeypatch.setattr(run_control, "INBOX_DIR", inbox)
+    proto = dict(tw.PROTOCOL, hypothesis=None, search_strategy={"phases": []}, output={})
+    proto["question"] = dict(proto["question"], keywords_primary={"en": ["uap"]})
+    (inbox / "clio-research-021.json").write_text(json.dumps(proto, ensure_ascii=False), encoding="utf-8")
+    return {"inbox": inbox, "runs": runs}
+
+
+def start(env, niva):
+    return main.start_run("clio-research-021", env["inbox"], env["runs"], niva=niva)
+
+
+def test_delbar_counter_review_revise_then_pass(env):
+    state, run_dir, protocol = start(env, "delbar")
+    runner = Runner(analyst=[tw.response(), tw.response()], collector=['{"motfynd": []}'],
+                    reviewer=[review_json("REVISE", [MUST_REQ]), review_json("PASS", [SHOULD_REQ])])
+    notes = Notes()
+    state = main.run_pipeline(state, run_dir, protocol, flow_steps(runner, notes))
+    assert state.status == "ready_for_human", state.history[-1]
+    assert state.draft_version == 2 and state.review_round == 1 and state.counter_done
+    assert [r for r, _ in runner.calls] == ["analyst", "collector", "reviewer", "analyst", "reviewer"]
+    req = json.loads((run_dir / "03_requirements_v1.json").read_text(encoding="utf-8"))
+    assert any("Citatet stöder inte" in r for r in req["requirements"])
+    assert (run_dir / "03_review_v2.md").exists() and (run_dir / "final.md").exists()
+    assert [s for s, _ in notes.sent][0].startswith("start:") and notes.sent[-1][0].startswith("klar för läsning")
+    log = (run_dir / rs.LOG_FILE).read_text(encoding="utf-8")
+    assert f"S3b_review/v1.1.1  {MODEL_REVIEWER}" in log and "motbevisvarvet klart" in log
+
+
+def test_standard_review_revise_twice_needs_human(env):
+    state, run_dir, protocol = start(env, "standard")
+    runner = Runner(analyst=[tw.response(), tw.response()],
+                    reviewer=[review_json("REVISE", [MUST_REQ]), review_json("REVISE", [MUST_REQ])])
+    notes = Notes()
+    state = main.run_pipeline(state, run_dir, protocol, flow_steps(runner, notes))
+    assert state.status == "needs_human" and main.exit_code(state) == 4
+    assert "efter 1 granskningsvarv" in state.history[-1]["note"]
+    assert "collector" not in [r for r, _ in runner.calls]               # inget motbevisvarv på standard
+    assert notes.sent[-1][0].startswith("needs_human")
+
+
+def test_review_fail_stops(env):
+    state, run_dir, protocol = start(env, "standard")
+    runner = Runner(analyst=[tw.response()], reviewer=[review_json("FAIL")])
+    state = main.run_pipeline(state, run_dir, protocol, flow_steps(runner, Notes()))
+    assert state.status == "needs_human" and "FAIL" in state.history[-1]["note"]
+    assert not (run_dir / "final.md").exists()
+
+
+def test_snabb_skips_review_and_refcheck_must_revises(env):
+    state, run_dir, protocol = start(env, "snabb")
+    calls = []
+
+    def refcheck(run_dir, md, sources, claims, version):
+        calls.append(version)
+        res = ref_checker.RefcheckResult(version)
+        if version == 1:
+            import report_lint as rl
+            res.findings.append(rl.Finding(rl.MUST, "K3 okänd källa", "text", "Ta bort [42]."))
+        return res
+    runner = Runner(analyst=[tw.response(), tw.response()])
+    state = main.run_pipeline(state, run_dir, protocol, flow_steps(runner, Notes(), refcheck=refcheck))
+    assert state.status == "ready_for_human" and calls == [1, 2]
+    assert "reviewer" not in [r for r, _ in runner.calls]
+    assert "Ta bort [42]" in (run_dir / "03_requirements_v1.json").read_text(encoding="utf-8")
+
+
+def test_review_limit_pauses_and_resumes(env):
+    state, run_dir, protocol = start(env, "standard")
+    runner = Runner(analyst=[tw.response()], reviewer=["LIMIT", review_json("PASS")])
+    notes = Notes()
+    state = main.run_pipeline(state, run_dir, protocol, flow_steps(runner, notes))
+    assert state.status == "paused_limit" and state.paused_step == "S3b_review"
+    assert notes.sent[-1][0].startswith("paused_limit")
+    state, run_dir, protocol = main.open_run(state.run_id, env["runs"])
+    assert main.prepare_resume(state, run_dir)
+    state = main.run_pipeline(state, run_dir, protocol, flow_steps(runner, notes))
+    assert state.status == "ready_for_human" and state.draft_version == 1
+
+
+def test_counter_limit_pauses_before_review(env):
+    state, run_dir, protocol = start(env, "delbar")
+
+    def counter(run_dir, protocol, md, claims, runner):
+        return counter_round.CounterResult("limit", message="prenumerationsgräns")
+    runner = Runner(analyst=[tw.response()])
+    state = main.run_pipeline(state, run_dir, protocol, flow_steps(runner, Notes(), counter=counter))
+    assert state.status == "paused_limit" and not state.counter_done
+
+
+def test_save_to_flag_lands_in_protocol(env, tmp_path):
+    state, run_dir, protocol = main.start_run("clio-research-021", env["inbox"], env["runs"],
+                                              save_to=str(tmp_path / "ut"))
+    assert protocol["output"]["save_to"] == str(tmp_path / "ut")
+    assert json.loads((run_dir / "protocol.json").read_text(encoding="utf-8"))["output"]["save_to"]
