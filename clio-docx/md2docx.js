@@ -1,9 +1,16 @@
 'use strict';
 // md2docx.js — Markdown → Word (.docx)
-// Användning: node md2docx.js input.md [output.docx] [--profile capgemini|aiab]
+// Användning: node md2docx.js input.md [output.docx] [--profile capgemini|aiab|neutral|research]
 //             [--header] [--page-numbers] [--date=ÅÅÅÅ-MM-DD]
 //   --header        sidhuvud med filnamn och skapad-datum (dagens datum om --date saknas)
 //   --page-numbers  sidfot med "Sida X av Y"
+//
+// Profilen research (v2-rapporter ur clio-research) har egen layout i lib/research_docx.js:
+// försättsblad, innehållsförteckning, sidfot och sidnummer finns alltid med, så --header och
+// --page-numbers behövs inte (de ignoreras). Extra flaggor för research:
+//   --subtitle=TEXT  underrubrik på försättsbladet (annars front matter eller kursiv rad under H1)
+//   --kicker=TEXT    överraden på försättsbladet (standard "Clio Research · Evidensrapport")
+//   --date=…         används om rapporten saknar "Datum:" i metaraden
 //
 // Kör från clio-docx-katalogen (node_modules ligger där).
 
@@ -105,12 +112,15 @@ const args = process.argv.slice(2);
 let profileName = 'capgemini';
 let withHeader = false, withPageNumbers = false, createdDate = null;
 const cleanArgs = [];
+const researchOpts = {};
 for (let i = 0; i < args.length; i++) {
   if (args[i] === '--profile' && args[i + 1]) { profileName = args[++i]; }
   else if (args[i].startsWith('--profile='))  { profileName = args[i].split('=')[1]; }
   else if (args[i] === '--header')             { withHeader = true; }
   else if (args[i] === '--page-numbers')       { withPageNumbers = true; }
   else if (args[i].startsWith('--date='))     { createdDate = args[i].split('=')[1]; }
+  else if (args[i].startsWith('--subtitle=')) { researchOpts.subtitle = args[i].slice(11); }
+  else if (args[i].startsWith('--kicker='))   { researchOpts.kicker = args[i].slice(9); }
   else if (!args[i].startsWith('--'))         { cleanArgs.push(args[i]); }
 }
 const THEME = PROFILES[profileName] || PROFILES.capgemini;
@@ -118,6 +128,17 @@ const THEME = PROFILES[profileName] || PROFILES.capgemini;
 if (!cleanArgs[0]) { console.error('Användning: node md2docx.js input.md [output.docx] [--profile capgemini|aiab|neutral]'); process.exit(1); }
 const INPUT  = path.resolve(cleanArgs[0]);
 const OUTPUT = cleanArgs[1] ? path.resolve(cleanArgs[1]) : INPUT.replace(/\.md$/i, '.docx');
+
+// ── Profilen research: egen layout, resten av filen gäller de andra profilerna ──
+if (profileName === 'research') {
+  const d = new Date();
+  const today = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  require('./lib/research_docx').render(INPUT, OUTPUT, {
+    ...researchOpts, kicker: researchOpts.kicker || 'Clio Research  ·  Evidensrapport', fallbackDate: createdDate || today,
+  }).then(() => console.log(`OK [research]: ${OUTPUT}`))
+    .catch(err => { console.error(err); process.exit(1); });
+  return;   // CommonJS tillåter return på toppnivå
+}
 
 // ── Inline parser: **bold** och `code` ────────────────────────────────────
 function parseInline(text, base = {}) {
