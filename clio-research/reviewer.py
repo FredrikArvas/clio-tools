@@ -39,6 +39,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 
 import passage_selector as ps  # noqa: E402
 import report_lint as rl  # noqa: E402
+import report_writer as rw  # noqa: E402
 import source_model as sm  # noqa: E402
 from claude_runner import MODEL_REVIEWER, STATUS_LIMIT, ClaudeResult, run_claude  # noqa: E402
 from contact import redact  # noqa: E402
@@ -177,6 +178,9 @@ def _view_lines(protocol: dict) -> list[str]:
     lines.append(f"Hypotes: {protocol.get('hypothesis') or 'ingen uttalad hypotes'}")
     if protocol.get("scope"):
         lines.append(f"Avgränsning: {protocol['scope']}")
+    context = rw.protocol_view(protocol).get("context")
+    if context:          # samma bakgrund som analytikern fick (t.ex. "Vad är redan känt")
+        lines += ["Bakgrund:", context]
     return lines
 
 

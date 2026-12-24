@@ -709,3 +709,10 @@ def test_web_find_unknown_doi_with_url_falls_back_to_url():
     new, rejected = collector.web_sources([find], [], "delbar", crossref_get=lambda url: None,
                                           datacite_get=lambda url: None)
     assert not rejected and new[0]["database"] == "webb" and new[0]["doi"] == "10.5281/zenodo.1"
+
+
+def test_reviewer_sees_protocol_background():
+    import reviewer
+    lines = reviewer._view_lines({"protocol_id": "p", "question": {"natural_language": "Fråga?"},
+                                  "context": "En manuell kontroll 2026-11-10 visade X."})
+    assert "Bakgrund:" in lines and any("manuell kontroll" in x for x in lines)
