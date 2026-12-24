@@ -306,3 +306,17 @@ def test_cap_by_level_gives_each_sub_question_its_turn():
     assert len(kept) == 40 and any(s["title"] == "k99" for s in kept)
     assert all("_axis_similarity" not in s for s in kept + over)
     assert "delfråga" in over[0]["filtered"]["reason"]
+
+
+def test_cap_by_level_reserves_protocol_venues():
+    protocol = {"web_targets": [{"database": "Journal of Scientific Exploration"},
+                                {"database": "GEIPAN (cnes-geipan.fr)"}, {"database": "HAL"}]}
+    names, domains = collector.priority_venues(protocol)
+    assert names == {"journal of scientific exploration"} and domains == {"cnes-geipan.fr"}
+    sources = [{"title": f"k{i}", "relevance": {"similarity": 0.6 - i * 0.001}} for i in range(50)]
+    sources.append({"title": "Cockrell", "journal": "Journal of Scientific Exploration",
+                    "relevance": {"similarity": 0.30}})
+    sources.append({"title": "GEIPAN-not", "url": "https://www.cnes-geipan.fr/x.pdf", "relevance": {"similarity": 0.2}})
+    kept, over = collector.cap_by_level(sources, "snabb", (names, domains))
+    titles = {s["title"] for s in kept}
+    assert len(kept) == 40 and {"Cockrell", "GEIPAN-not"} <= titles

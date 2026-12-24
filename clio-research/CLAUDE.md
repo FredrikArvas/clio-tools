@@ -300,6 +300,10 @@ ingen promptcache (minuter mellan dem), så det som räknas är mängden text.
 - **Kandidattaket** (40/80/120) fylls med kvot per delfråga: grovsållningen mäter likhet mot
   huvudfrågan och varje delfråga, och frågorna turas om att välja sin mest lika källa. Förut
   rankades bara mot huvudfrågan, och Cockrell m.fl. (2023) föll bort med likhet 0,345.
+  Det räckte inte: Cockrells sammanfattning nämner inte samstämmighetsmätningen (bästa plats
+  170 av 437 mot någon fråga). Därför reserveras högst 20 % av taket för källor från
+  tidskrifter och domäner som protokollets webbmål pekar ut (`priority_venues`), högst
+  likhet först – Cockrell ligger i Journal of Scientific Exploration.
 - Gränsträffar som "You've hit your 5-hour limit · resets 8:30pm" ger `paused_limit`.
 
 ### S4 `delivery.py` och `notify.py`

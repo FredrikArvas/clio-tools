@@ -181,7 +181,32 @@ def to_sources(raw_hits: list[dict], current_year: int | None = None) -> list[di
     return credibility_scorer.assess_all(out, current_year)
 
 
-def cap_by_level(kept: list[dict], level: str) -> tuple[list[dict], list[dict]]:
+PRIORITY_SHARE = 0.2      # högst en femtedel av kandidattaket går till protokollets utpekade källor
+_DOMAIN_RE = re.compile(r"\b([a-z0-9-]+(?:\.[a-z0-9-]+)+)\b")
+
+
+def priority_venues(protocol: dict) -> tuple[set[str], set[str]]:
+    """Tidskriftsnamn och domäner som protokollets webbmål pekar ut ("Journal of Scientific
+    Exploration", "CUFOS / Journal of UFO Studies", "GEIPAN (cnes-geipan.fr)")."""
+    names, domains = set(), set()
+    for target in protocol.get("web_targets") or []:
+        label = str((target or {}).get("database") or "").lower() if isinstance(target, dict) else ""
+        domains |= set(_DOMAIN_RE.findall(label))
+        for part in re.split(r"[/,]", re.sub(r"\(.*?\)", "", label)):
+            part = " ".join(part.split())
+            if len(part) >= 12:          # tidskriftsnamn, inte "hal" eller "arxiv"
+                names.add(part)
+    return names, domains
+
+
+def _is_priority(src: dict, names: set[str], domains: set[str]) -> bool:
+    journal = (src.get("journal") or "").lower()
+    url = (src.get("url") or "").lower()
+    return any(n in journal for n in names) or any(d in url for d in domains)
+
+
+def cap_by_level(kept: list[dict], level: str,
+                 venues: tuple[set[str], set[str]] | None = None) -> tuple[list[dict], list[dict]]:
     """Behåll upp till nivåns kandidattak (det insamlaren får bedöma). Resten blir
     bortsorterade på likhet.
 
@@ -195,12 +220,19 @@ def cap_by_level(kept: list[dict], level: str) -> tuple[list[dict], list[dict]]:
             src.pop("_axis_similarity", None)
         return kept, []
     measured = any(s["relevance"].get("similarity") is not None for s in kept)
+    # Protokollets utpekade tidskrifter/domäner först (i 021 saknade sammanfattningen till
+    # Cockrell m.fl. i Journal of Scientific Exploration det som gjorde den relevant)
+    reserved = []
+    if venues and (venues[0] or venues[1]):
+        prio = [i for i, s in enumerate(kept) if _is_priority(s, *venues)]
+        prio.sort(key=lambda i: -(kept[i]["relevance"].get("similarity") or 0.0))
+        reserved = prio[:int(limit * PRIORITY_SHARE)]
     n_axes = max((len(s.get("_axis_similarity") or []) for s in kept), default=0)
     if n_axes > 1:
         orders = [sorted(range(len(kept)), key=lambda i, a=a: -((kept[i].get("_axis_similarity") or [0.0] * n_axes)[a]))
                   for a in range(n_axes)]
-        chosen, pos = [], [0] * n_axes
-        picked = set()
+        chosen, pos = list(reserved), [0] * n_axes
+        picked = set(reserved)
         while len(chosen) < limit:
             progressed = False
             for a in range(n_axes):
@@ -216,8 +248,10 @@ def cap_by_level(kept: list[dict], level: str) -> tuple[list[dict], list[dict]]:
         reason = (f"Över gränsen men utanför de {limit} som var mest lika huvudfrågan eller någon "
                   f"delfråga (frågorna valde i tur och ordning) för nivå {level}.")
     else:
-        order = sorted(kept, key=lambda s: -(s["relevance"].get("similarity") or 0.0))
-        over = order[limit:]
+        rest = sorted((i for i in range(len(kept)) if i not in set(reserved)),
+                      key=lambda i: -(kept[i]["relevance"].get("similarity") or 0.0))
+        picked = set(reserved) | set(rest[:limit - len(reserved)])
+        over = [s for i, s in enumerate(kept) if i not in picked]
         reason = (f"Över gränsen men utanför de {limit} mest lika för nivå {level}." if measured else
                   f"Ingen likhet beräknad (inbäddningen gick inte att köra); utanför de {limit} första "
                   f"i sökordningen för nivå {level}.")
@@ -263,7 +297,7 @@ def gather_candidates(run_dir: Path, protocol: dict, level: str, search_fn=None,
         sub_questions=list(protocol["question"].get("sub_questions") or []))
     for src in dropped:
         src.pop("_axis_similarity", None)
-    kept, over = cap_by_level(kept, level)
+    kept, over = cap_by_level(kept, level, priority_venues(protocol))
     dropped += over
     sm.assign_numbers(kept)
     if fetch_fn is None:
