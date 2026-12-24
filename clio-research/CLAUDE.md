@@ -295,7 +295,10 @@ ingen promptcache (minuter mellan dem), så det som räknas är mängden text.
   med metadata och sammanfattning och märkningen att texten inte visas. Budget 400k tecken
   (`CLIO_RESEARCH_REVISION_TEXT_CHARS`), cache `02_passages_rev.json`. Första utkastet har kvar 1M.
 - **Granskaren** 400k tecken (tidigare 900k) för citerade källor, utdrag valda per påstående.
-- Uppskattning per delbar-körning med två granskningsvarv: Opus ≈ 3,3M → ≈ 1,5M tokens in.
+- Uppmätt efter ändringen (021 v4, 2026-12-24 20:48): granskningen 312k tokens in (förut 468–490k);
+  granskarens andra pass (läser bortfiltrerade källor, B11) kostade 400k till. Uppskattning per
+  delbar-körning med två granskningsvarv: Opus ≈ 3,3M → ≈ 2,0–2,4M tokens in (revisionerna ej
+  uppmätta än). Nästa steg om det behövs: andra passet bara med de begärda texterna.
 - `run.log` visar `cache_läst=` när anropet läste ur promptcachen.
 - **Kandidattaket** (40/80/120) fylls med kvot per delfråga: grovsållningen mäter likhet mot
   huvudfrågan och varje delfråga, och frågorna turas om att välja sin mest lika källa. Förut
