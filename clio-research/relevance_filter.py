@@ -131,26 +131,8 @@ def parse_verdicts(reply) -> list[dict]:
     return data
 
 
-def apply_verdicts(sources: list[dict], reply) -> tuple[list[dict], list[dict]]:
-    """Ta emot relevansbedömningen och flytta felträffarna.
-
-    Varje källa måste ha fått exakt en bedömning. Är svaret ogiltigt ändras ingen
-    källa. Felträffar får `filtered = {"stage": "relevans", "reason": why}` och
-    behåller sitt `n`.
-
-    Args:
-        sources: Källor enligt source_model, alla med `n`.
-        reply:   Modellens svar: lista (eller text med en JSON-lista) av
-                 `{"n": 3, "role": "direkt | analogi | bakgrund | felträff", "why": "en mening"}`.
-
-    Returns:
-        (behållna till 01_sources.json, felträffar till 01_filtered.json)
-
-    Raises:
-        RelevanceError: med en rad per fel i svaret.
-    """
-    verdicts = parse_verdicts(reply)
-    by_n = {src.get("n"): src for src in sources}
+def _verdict_problems(verdicts: list, by_n: dict) -> tuple[list[str], dict[int, dict]]:
+    """Fel i modellens bedömningar, och bedömningarna per källnummer (första vinner)."""
     problems: list[str] = []
     if None in by_n:
         problems.append("en eller flera källor saknar n")
@@ -178,6 +160,30 @@ def apply_verdicts(sources: list[dict], reply) -> tuple[list[dict], list[dict]]:
     missing = sorted(n for n in by_n if n is not None and n not in seen)
     if missing:
         problems.append("bedömning saknas för n=" + ", ".join(str(n) for n in missing))
+    return problems, seen
+
+
+def apply_verdicts(sources: list[dict], reply) -> tuple[list[dict], list[dict]]:
+    """Ta emot relevansbedömningen och flytta felträffarna.
+
+    Varje källa måste ha fått exakt en bedömning. Är svaret ogiltigt ändras ingen
+    källa. Felträffar får `filtered = {"stage": "relevans", "reason": why}` och
+    behåller sitt `n`.
+
+    Args:
+        sources: Källor enligt source_model, alla med `n`.
+        reply:   Modellens svar: lista (eller text med en JSON-lista) av
+                 `{"n": 3, "role": "direkt | analogi | bakgrund | felträff", "why": "en mening"}`.
+
+    Returns:
+        (behållna till 01_sources.json, felträffar till 01_filtered.json)
+
+    Raises:
+        RelevanceError: med en rad per fel i svaret.
+    """
+    verdicts = parse_verdicts(reply)
+    by_n = {src.get("n"): src for src in sources}
+    problems, seen = _verdict_problems(verdicts, by_n)
     if problems:
         raise RelevanceError(problems)
 
@@ -198,7 +204,7 @@ def apply_verdicts(sources: list[dict], reply) -> tuple[list[dict], list[dict]]:
     return kept, mismatches
 
 
-# ── Äldre flöde (R1.x, main.py) ───────────────────────────────────────────────
+# ── Äldre flöde (R1.x, legacy/legacy_main.py) ───────────────────────────────────────────────
 
 def filter_by_relevance(sources: list[dict], question: str, top_n: int = DEFAULT_TOP_N) -> list[dict]:
     """Filtrera råträffar till de top_n mest lika frågan. Används av R1.x-flödet.

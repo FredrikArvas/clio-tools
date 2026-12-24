@@ -20,6 +20,8 @@ sys.path.insert(0, str(HERE))
 
 import collector  # noqa: E402
 import main  # noqa: E402
+import pipeline  # noqa: E402
+import run_control  # noqa: E402
 import report_writer as rw  # noqa: E402
 import run_state as rs  # noqa: E402
 import source_model as sm  # noqa: E402
@@ -81,7 +83,7 @@ def env(tmp_path, monkeypatch):
     runs = tmp_path / "runs"
     monkeypatch.setenv("CLIO_RESEARCH_RUNS_DIR", str(runs))
     monkeypatch.setenv("CLIO_CONTACT_EMAIL", SECRET)
-    monkeypatch.setattr(main, "INBOX_DIR", inbox)
+    monkeypatch.setattr(run_control, "INBOX_DIR", inbox)
     monkeypatch.setattr(main, "_setup", lambda: None)
     proto = dict(tw.PROTOCOL, niva="standard", spridning="intern", hypothesis=None,
                  search_strategy={"phases": []}, output={})
@@ -201,7 +203,7 @@ def test_resume_needs_human_requires_force(env):
 
 def test_cli_run_and_resume(env, monkeypatch, capsys):
     fakes = {"runner": Runner("LIMIT")}
-    monkeypatch.setattr(main, "default_steps", lambda: steps(fakes["runner"]))
+    monkeypatch.setattr(pipeline, "default_steps", lambda: steps(fakes["runner"]))
     assert main.main(["--protocol", "clio-research-021"]) == 3
     run_id = next(env["runs"].iterdir()).name
     assert (env["runs"] / run_id / main.PROTOCOL_JSON).exists()
@@ -215,7 +217,7 @@ def test_cli_run_and_resume(env, monkeypatch, capsys):
 
 def test_cli_level_override(env, monkeypatch):
     runner = Runner(GOOD)
-    monkeypatch.setattr(main, "default_steps", lambda: steps(runner))
+    monkeypatch.setattr(pipeline, "default_steps", lambda: steps(runner))
     main.main(["--protocol", "clio-research-021", "--niva", "snabb"])
     run_dir = next(env["runs"].iterdir())
     assert json.loads((run_dir / main.PROTOCOL_JSON).read_text(encoding="utf-8"))["niva"] == "snabb"
@@ -231,10 +233,8 @@ def test_cli_incomplete_protocol_is_clear_error(env, capsys):
     assert not env["runs"].exists() or not any(env["runs"].iterdir())
 
 
-def test_cli_legacy_flag_uses_old_flow(env, monkeypatch, tmp_path):
-    called = []
-    monkeypatch.setattr(main, "_legacy_run", lambda pid, resume_run_id: called.append(pid))
-    for name in ("RUNNING_DIR", "DONE_DIR"):
-        monkeypatch.setattr(main, name, tmp_path / name)
-    assert main.main(["--legacy", "--protocol", "clio-research-021"]) == 0
-    assert called == ["clio-research-021"]
+def test_cli_legacy_flag_is_removed(env):
+    """Det äldre flödet ligger i legacy/legacy_main.py; main.py har ingen --legacy."""
+    with pytest.raises(SystemExit) as exc:
+        main.main(["--legacy", "--protocol", "clio-research-021"])
+    assert exc.value.code == 2

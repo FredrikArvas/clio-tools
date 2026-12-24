@@ -138,7 +138,7 @@ ersätter adressen (och URL-kodade varianter) med `<kontaktadress>` i felmeddela
 loggar. Adressen får aldrig hamna i sparade filer, loggfiler eller testdata.
 
 ### `source_model.py`
-Definierar källformatet för `01_sources.json` (kontraktet i PLAN_research_pipeline_v2.md
+Definierar källformatet för `01_sources.json` och `make_source_id` (deterministiskt id som connectorerna sätter på råträffar) (kontraktet i PLAN_research_pipeline_v2.md
 avsnitt 12). Konverterar rå API-träffar till källobjekt (`from_raw_hit`), validerar hela
 listan mot kontraktet (`validate_sources`), och läser/skriver filen atomiskt. Fältnamnen
 är bindande och får inte ändras; `FETCH_ROUTES` och `READ_LEVELS` speglar planens
@@ -193,7 +193,7 @@ påståenderegistret). Ett MÅSTE ger `REVISE`. Avsnittsordningen per nivå
 
 ## Flödet v2 (spår 5, 2026-11-15)
 
-`main.py` kör v2 som standard; det äldre åttafasflödet ligger bakom `--legacy` tills v2 är provat.
+`main.py` är en tunn CLI. Flödet ligger i `pipeline.py` (ett steg per funktion i `STEP_HANDLERS`, ny logik för P3/P4 läggs till där), start och återupptag i `run_control.py`, tillståndet i `run_state.py`. Det äldre åttafasflödet ligger i `legacy/legacy_main.py`.
 
 ```bash
 python3 clio-research/main.py --protocol clio-research-NNN [--niva snabb|standard|delbar]
@@ -231,9 +231,19 @@ Plan: `C:\Users\fredr\Dropbox\projekt\Clio-projekt\Clio Resarch\PLAN_research_pi
 
 ---
 
-## R1.x pipeline (aktiv på servern tills v2 är klar)
+## R1.x pipeline (legacy/)
 
-Den gamla 8-fas-pipelinen (`main.py`) körs fortfarande på servern och hanterar körningarna 001–022.
+Den gamla 8-fas-pipelinen är flyttad till `clio-research/legacy/` (`legacy_main.py`, `protocol_loader.py`,
+`citation_chaser.py`, `report_builder.py`, `pdf_builder.py`, `word_builder.py`, `status_mailer.py`,
+`reindex_vigil_research.py`, `archive/`). Den hanterade körningarna 001–022 och raderas när de är färdiga och
+re-indexerade. Delade moduler ligger kvar i `clio-research/`: `search_runner`, `credibility_scorer`,
+`relevance_filter`, `embedder`, `qdrant_indexer`, `connectors/`.
+
+```bash
+python3 clio-research/legacy/legacy_main.py --protocol clio-research-021   # --list | --status | --resume
+```
+
+`--legacy` finns inte längre i `main.py`. Stoppa R1.x-tjänsten på servern innan denna ändring driftsätts.
 
 | Fas | Label |
 |-----|-------|

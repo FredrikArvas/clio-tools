@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import logging
 
+from source_model import make_source_id
+
 logger = logging.getLogger(__name__)
 
 
@@ -76,9 +78,8 @@ def _parse(html: str) -> list[dict]:
         journal_tag = art.select_one(".journal, .source")
         journal = journal_tag.get_text(strip=True) if journal_tag else None
 
-        from protocol_loader import source_id as make_id
         results.append({
-            "source_id": make_id(title, year, None),
+            "source_id": make_source_id(title, year, None),
             "title": title,
             "authors": authors,
             "year": year,

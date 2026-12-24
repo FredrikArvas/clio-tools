@@ -7,6 +7,8 @@ import time
 import logging
 import requests
 
+from source_model import make_source_id
+
 BASE_URL = "https://api.core.ac.uk/v3/search/works"
 SLEEP = 0.5
 
@@ -75,9 +77,8 @@ def _normalize(item: dict) -> dict | None:
     if isinstance(year, str):
         year = int(year) if year.isdigit() else None
 
-    from protocol_loader import source_id as make_id
     return {
-        "source_id": make_id(title, year, doi),
+        "source_id": make_source_id(title, year, doi),
         "title": title,
         "authors": authors,
         "year": year,

@@ -112,6 +112,26 @@ def load_protocol(path: Path) -> dict:
 
 # ── JSON (äldre format) ───────────────────────────────────────────────────────
 
+def _json_context(raw) -> str:
+    """Bakgrund: text som den är, eller textfälten i en dict sammanslagna."""
+    context = raw or ""
+    if isinstance(context, dict):
+        context = "\n".join(f"{k}: {v}" for k, v in context.items() if isinstance(v, str))
+    return context
+
+
+def _json_primary_sources(items) -> list[dict]:
+    primary = []
+    for item in items or []:
+        if isinstance(item, str):
+            primary.append({"source": item, "where": "", "priority": ""})
+        elif isinstance(item, dict):
+            primary.append({"source": str(item.get("title") or item.get("source") or item),
+                            "where": str(item.get("url") or item.get("where") or ""),
+                            "priority": str(item.get("priority") or "")})
+    return primary
+
+
 def parse_json(data: dict, path: Path | str | None = None) -> dict:
     problems: list[str] = []
     if not isinstance(data, dict):
@@ -134,22 +154,13 @@ def parse_json(data: dict, path: Path | str | None = None) -> dict:
     keywords = q.get("keywords_primary")
     if isinstance(keywords, list):
         keywords = {UNSPECIFIED_LANG: keywords}
-    context = data.get("context") or ""
-    if isinstance(context, dict):
-        context = "\n".join(f"{k}: {v}" for k, v in context.items() if isinstance(v, str))
+    context = _json_context(data.get("context"))
     hypothesis = data.get("hypothesis")
     if isinstance(hypothesis, dict):
         hypothesis = hypothesis.get("primary")
     phases = (data.get("search_strategy") or {}).get("phases") or []
     direct = [u for ph in phases for u in (ph.get("direct_fetches") or []) if isinstance(u, str)]
-    primary = []
-    for item in q.get("key_sources_to_fetch") or []:
-        if isinstance(item, str):
-            primary.append({"source": item, "where": "", "priority": ""})
-        elif isinstance(item, dict):
-            primary.append({"source": str(item.get("title") or item.get("source") or item),
-                            "where": str(item.get("url") or item.get("where") or ""),
-                            "priority": str(item.get("priority") or "")})
+    primary = _json_primary_sources(q.get("key_sources_to_fetch"))
     return {
         "format": "json",
         "protocol_id": data["protocol_id"],
@@ -179,31 +190,61 @@ def parse_json(data: dict, path: Path | str | None = None) -> dict:
 
 # ── Mallen (.md) ──────────────────────────────────────────────────────────────
 
-def parse_markdown(text: str, path: Path | str | None = None) -> dict:
-    lines = text.splitlines()
-    problems: list[str] = []
-
+def _placeholder_problems(lines: list[str]) -> list[str]:
+    problems = []
     for no, line in enumerate(lines, 1):
         if line.lstrip().startswith(">"):
             continue                         # mallens egen instruktion om platshållare
         for match in _PLACEHOLDER_RE.findall(line):
             problems.append(f"platshållare kvar på rad {no}: {match}")
+    return problems
 
-    sections = _split(lines)
-    meta = _metadata(_sub(_section(sections, "metadata"), ""))
-    if not _section(sections, "metadata"):
-        problems.append("avsnittet METADATA saknas")
 
-    protocol_id = meta.get("run_id", "").strip()
-    if not protocol_id or "NNN" in protocol_id:
-        problems.append("Run-ID saknas eller är inte ifyllt (clio-research-NNN)")
-    title = meta.get("title", "").strip()
-    if not title:
-        problems.append("Titel saknas i METADATA")
-    level, spread = _level_and_spread(meta.get("niva"), meta.get("spridning"), problems)
-    max_rev = _max_revisions(meta.get("max_revisions"), problems)
+def _background_and_criteria(sections) -> tuple[str, str, list[str]]:
+    background = _section(sections, "bakgrundskontext")
+    context = "\n\n".join(p for p in (
+        _prose(_sub(background, "projekt och syfte")),
+        _prose(_sub(background, "centrala begrepp")),
+        _prose(_sub(background, "vad är redan känt")),
+    ) if p)
+    scope = _prose(_sub(background, "avgränsning"))
+    criteria = [m.group(1) for line in _all(_section(sections, "granskningskriterier"))
+                for m in [_BULLET_RE.match(line) or _NUMBERED_RE.match(line)] if m]
+    return context, scope, criteria
 
-    tasks = _section(sections, "forskningsuppgifter")
+
+def _search_plan(primary: list[dict], searches: list[dict]) -> tuple[dict, list[dict], list[str], list[dict]]:
+    """Söktermer, webbmål, direkt-URL:er och sökfaser ur Del 1 och Del 2."""
+    keywords: dict[str, list[str]] = {}
+    connectors: list[str] = list(DEFAULT_INDEXES)
+    web_targets = []
+    for s in searches:
+        terms = keywords.setdefault(UNSPECIFIED_LANG, [])
+        if s["term"] not in terms:
+            terms.append(s["term"])
+        name = _connector(s["database"])
+        if name and name not in connectors:
+            connectors.append(name)
+        if not name:
+            web_targets.append(s)
+    urls = []
+    for p in primary:
+        urls += [u.rstrip(").,") for u in _URL_RE.findall(p["where"])]
+
+    phases = []
+    titles = [p["source"] for p in primary if p["source"]]
+    if titles:
+        phases.append({"phase": 1, "label": "Primärkällor", "databases": ["openalex", "crossref"],
+                       "keywords": titles, "max_results": 3 * len(titles)})
+    terms = keywords.get(UNSPECIFIED_LANG, [])
+    if terms:
+        phases.append({"phase": 2, "label": "Databassökning", "databases": connectors,
+                       "keywords": terms, "max_results": 100})
+    return keywords, web_targets, urls, phases
+
+
+def _research_tasks(tasks, meta: dict, problems: list[str]) -> tuple[str, list[str], list[dict], list[dict], str]:
+    """Huvudfråga, delfrågor, primärkällor, söktermer och hypotes ur FORSKNINGSUPPGIFTER."""
     question = meta.get("question", "").strip() or _prose(_sub(tasks, "huvudfråga"))
     if not question:
         problems.append("huvudfrågan saknas (### Huvudfråga under FORSKNINGSUPPGIFTER, eller Fråga: i METADATA)")
@@ -224,46 +265,37 @@ def parse_markdown(text: str, path: Path | str | None = None) -> dict:
     hyp = _prose(_sub(tasks, "hypotes")) or meta.get("hypothesis", "")
     if hyp.strip().lower().rstrip(".") in ("", "ingen", "ingen uttalad hypotes", "-"):
         hyp = ""
+    return question, subq, primary, searches, hyp
+
+
+def parse_markdown(text: str, path: Path | str | None = None) -> dict:
+    lines = text.splitlines()
+    problems: list[str] = []
+
+    problems.extend(_placeholder_problems(lines))
+
+    sections = _split(lines)
+    meta = _metadata(_sub(_section(sections, "metadata"), ""))
+    if not _section(sections, "metadata"):
+        problems.append("avsnittet METADATA saknas")
+
+    protocol_id = meta.get("run_id", "").strip()
+    if not protocol_id or "NNN" in protocol_id:
+        problems.append("Run-ID saknas eller är inte ifyllt (clio-research-NNN)")
+    title = meta.get("title", "").strip()
+    if not title:
+        problems.append("Titel saknas i METADATA")
+    level, spread = _level_and_spread(meta.get("niva"), meta.get("spridning"), problems)
+    max_rev = _max_revisions(meta.get("max_revisions"), problems)
+
+    question, subq, primary, searches, hyp = _research_tasks(_section(sections, "forskningsuppgifter"),
+                                                              meta, problems)
 
     if problems:
         raise ProtocolError(problems, path)
 
-    background = _section(sections, "bakgrundskontext")
-    context = "\n\n".join(p for p in (
-        _prose(_sub(background, "projekt och syfte")),
-        _prose(_sub(background, "centrala begrepp")),
-        _prose(_sub(background, "vad är redan känt")),
-    ) if p)
-    scope = _prose(_sub(background, "avgränsning"))
-    criteria = [m.group(1) for line in _all(_section(sections, "granskningskriterier"))
-                for m in [_BULLET_RE.match(line) or _NUMBERED_RE.match(line)] if m]
-
-    keywords: dict[str, list[str]] = {}
-    connectors: list[str] = list(DEFAULT_INDEXES)
-    web_targets = []
-    for s in searches:
-        lang = UNSPECIFIED_LANG
-        keywords.setdefault(lang, [])
-        if s["term"] not in keywords[lang]:
-            keywords[lang].append(s["term"])
-        name = _connector(s["database"])
-        if name and name not in connectors:
-            connectors.append(name)
-        if not name:
-            web_targets.append(s)
-    urls = []
-    for p in primary:
-        urls += [u.rstrip(").,") for u in _URL_RE.findall(p["where"])]
-
-    phases = []
-    titles = [p["source"] for p in primary if p["source"]]
-    if titles:
-        phases.append({"phase": 1, "label": "Primärkällor", "databases": ["openalex", "crossref"],
-                       "keywords": titles, "max_results": 3 * len(titles)})
-    terms = keywords.get(UNSPECIFIED_LANG, [])
-    if terms:
-        phases.append({"phase": 2, "label": "Databassökning", "databases": connectors,
-                       "keywords": terms, "max_results": 100})
+    context, scope, criteria = _background_and_criteria(sections)
+    keywords, web_targets, urls, phases = _search_plan(primary, searches)
 
     return {
         "format": "md",
