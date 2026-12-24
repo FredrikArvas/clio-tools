@@ -42,6 +42,13 @@ DEFAULT_TIMEOUT_S = 3600
 
 STRIPPED_ENV_VARS = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")
 
+# Claude Code delar annars svar vid 32 000 utdatatokens, och `--output-format json` ger då bara
+# den sista delen i `result` (provkörning 2026-12-24: 34 530 tokens skrivna, 8 170 tecken kvar).
+# Taket sätts till modellens max, så att hela rapporten kommer i ett svar.
+MAX_OUTPUT_ENV = "CLAUDE_CODE_MAX_OUTPUT_TOKENS"
+MAX_OUTPUT_TOKENS = {"claude-opus-5-5": 128_000, "claude-sonnet-4-6": 64_000}
+DEFAULT_MAX_OUTPUT_TOKENS = 32_000
+
 ROLE_TOOLS = {
     "collector": ("WebSearch", "WebFetch"),
     "analyst":   (),
@@ -79,11 +86,18 @@ class ClaudeResult:
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
 
-def build_env(base: dict | None = None) -> dict:
-    """Kopia av miljön utan API-nycklar, så att CLI:t använder prenumerationen."""
+def max_output_tokens(model: str | None) -> int:
+    return MAX_OUTPUT_TOKENS.get(model or "", DEFAULT_MAX_OUTPUT_TOKENS)
+
+
+def build_env(base: dict | None = None, model: str | None = None) -> dict:
+    """Kopia av miljön utan API-nycklar, så att CLI:t använder prenumerationen. Med `model`
+    sätts också utdatataket till modellens max."""
     env = dict(os.environ if base is None else base)
     for key in STRIPPED_ENV_VARS:
         env.pop(key, None)
+    if model:
+        env[MAX_OUTPUT_ENV] = str(max_output_tokens(model))
     return env
 
 
@@ -152,7 +166,7 @@ def run_claude(role: str, prompt: str, model: str, workdir: Path,
             text=True,
             encoding="utf-8",
             cwd=str(workdir),
-            env=build_env(),
+            env=build_env(model=model),
             timeout=timeout_s,
         )
     except subprocess.TimeoutExpired:

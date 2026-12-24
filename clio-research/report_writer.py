@@ -48,7 +48,9 @@ sys.path.insert(0, str(Path(__file__).parent))
 import passage_selector as ps  # noqa: E402
 import report_lint as rl  # noqa: E402
 import source_model as sm  # noqa: E402
-from claude_runner import MODEL_ANALYST, MODEL_ANALYST_QUICK, ClaudeResult, run_claude  # noqa: E402
+from claude_runner import (  # noqa: E402
+    MODEL_ANALYST, MODEL_ANALYST_QUICK, ClaudeResult, max_output_tokens, run_claude,
+)
 
 # ── Configuration ─────────────────────────────────────────────────────────────
 
@@ -108,7 +110,8 @@ class Draft:
     def response_meta(self) -> dict:
         usage = (self.result.usage if self.result else {}) or {}
         return {"complete": self.complete, "output_tokens": usage.get("output_tokens", 0),
-                "stop_reason": usage.get("stop_reason")}
+                "stop_reason": usage.get("stop_reason"),
+                "ceiling": max_output_tokens(self.result.model if self.result else None)}
 
 
 # ── Underlag ──────────────────────────────────────────────────────────────────

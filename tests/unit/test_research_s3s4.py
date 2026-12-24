@@ -613,3 +613,25 @@ def test_delivery_control_fields_profile_and_fallback(tw_run_dir, monkeypatch):
     assert tried == ["research", "aiab"] and res.profile == "aiab" and res.docx
     assert res.copied_to == Path(str(out_dir).replace("\\", "/"))    # slutar på v2_ – ingen extra nivå
     assert (res.copied_to / "clio-research-021.md").exists()
+
+
+def test_child_env_raises_output_ceiling_per_model():
+    import claude_runner as cr
+    env = cr.build_env({"ANTHROPIC_API_KEY": "x", "PATH": "/bin"}, model=cr.MODEL_ANALYST)
+    assert env[cr.MAX_OUTPUT_ENV] == "128000" and "ANTHROPIC_API_KEY" not in env
+    assert cr.build_env({}, model=cr.MODEL_COLLECTOR)[cr.MAX_OUTPUT_ENV] == "64000"
+    assert cr.MAX_OUTPUT_ENV not in cr.build_env({})
+    seen = {}
+
+    def run(cmd, **kw):
+        seen.update(kw["env"])
+
+        class Done:
+            stdout, returncode = '{"result": "ok"}', 0
+        return Done()
+    cr.run_claude("analyst", "p", cr.MODEL_ANALYST, Path("."), runner=run)
+    assert seen[cr.MAX_OUTPUT_ENV] == "128000"
+    # rapportkontrollen räknar med modellens tak, inte 32 000
+    draft = rw.Draft(1, "delbar", True, result=ClaudeResult("ok", model=cr.MODEL_ANALYST,
+                                                            usage={"output_tokens": 40000}))
+    assert draft.response_meta()["ceiling"] == 128000
