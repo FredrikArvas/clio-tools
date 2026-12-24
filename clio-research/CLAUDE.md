@@ -257,7 +257,8 @@ Deterministisk. K1–K4 (MÅSTE): `[n]` ↔ källförteckning ↔ `01_sources.js
 källförteckningen = källans DOI. K5–K6 (BÖR): DOI finns i CrossRef, CrossRef-titeln liknar
 underlagets. K7 (BÖR): URL svarar 200/3xx; 401/403/429 noteras. K8 (MÅSTE): `belagt` på
 källor som bara har titel. Nätfel blir aldrig MÅSTE. MÅSTE → revision (räknas som
-granskningsvarv). URL-svar cachas i `03_urlcache.json`.
+granskningsvarv). URL-svar cachas i `03_urlcache.json`. DOI som saknas i CrossRef slås upp i
+DataCite (Zenodo, OSF, figshare); DOI-uppslagen görs två åt gången med paus/omförsök vid 429.
 
 ### S3b `reviewer.py` och `counter_round.py`
 - Granskaren: Opus 5.5, roll `reviewer` (bara WebFetch), ny session. Ser protokollet (med
@@ -274,6 +275,16 @@ granskningsvarv). URL-svar cachas i `03_urlcache.json`.
   motexempel på flera språk utanför indexen; fynden går via CrossRef och fulltextkedjan in
   i `01_sources.json` (`phase_found: motbevis`) och visas för granskaren. Sökningarna loggas i
   `03_counter.md` (sökomfång för negativa slutsatser).
+
+### Lärdomar från provkörningen 2026-12-24 (021, snabb, servern)
+- **Utdatataket:** Claude Code delar svar vid 32 000 utdatatokens (tänkande räknas in) och
+  `--output-format json` ger då bara sista delen. `claude_runner` sätter därför
+  `CLAUDE_CODE_MAX_OUTPUT_TOKENS` per modell (Opus 5.5 128 000, Sonnet 4.6 64 000), och
+  `report_lint` R06 räknar med samma tak.
+- **Citat över sidbrytningar:** PDF-text har fotnoter och lösa tecken mitt i meningar.
+  `report_lint.quote_found` godtar högst två avbrott om högst 700 tecken när orden i övrigt
+  står i följd (citat under sex ord måste stå ordagrant).
+- Ett snabbprov tog ≈ 50 min (S1 ≈ 9 min, S2 med Sonnet ≈ 10 min per utkast).
 
 ### S4 `delivery.py` och `notify.py`
 - `final.md`, `final.docx` via `node clio-docx/md2docx.js … --profile $CLIO_DOCX_PROFILE`
