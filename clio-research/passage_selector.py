@@ -51,7 +51,7 @@ CHUNK_CHARS = 1500
 MIN_CHUNK_CHARS = 300
 HEAD_CHARS = 2500                 # början (sammanfattning/inledning) tas alltid med
 CLOSING_CHARS = 2500              # slutsatsavsnittet tas alltid med när det hittas
-MAX_EMBED_CHUNKS = 120            # längre texter förgallras lexikalt före inbäddningen
+MAX_EMBED_CHUNKS = 60             # längre texter förgallras lexikalt (GTX 1050 Ti: ~1 s per bit)
 ROLE_WEIGHT = {"direkt": 3.0, "analogi": 1.5, "bakgrund": 1.0}
 DEFAULT_WEIGHT = 1.0
 

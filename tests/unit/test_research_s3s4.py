@@ -558,3 +558,58 @@ def test_save_to_flag_lands_in_protocol(env, tmp_path):
                                               save_to=str(tmp_path / "ut"))
     assert protocol["output"]["save_to"] == str(tmp_path / "ut")
     assert json.loads((run_dir / "protocol.json").read_text(encoding="utf-8"))["output"]["save_to"]
+
+
+# ── embedder (batch) ──────────────────────────────────────────────────────────
+
+def test_embedder_batches_and_falls_back(monkeypatch):
+    import types
+    import embedder
+    calls = []
+
+    class Client:
+        def __init__(self, host):
+            pass
+
+        def embed(self, model, input):
+            calls.append(("batch", len(input)))
+            if fail["batch"]:
+                raise RuntimeError("gammal server")
+            return {"embeddings": [[1.0, float(len(t))] for t in input]}
+
+        def embeddings(self, model, prompt):
+            calls.append(("one", 1))
+            return {"embedding": [0.0, float(len(prompt))]}
+    fail = {"batch": False}
+    monkeypatch.setitem(sys.modules, "ollama", types.SimpleNamespace(Client=Client))
+    monkeypatch.setattr(embedder, "BATCH_SIZE", 2)
+    assert embedder.embed(["a", "bb", "ccc"]) == [[1.0, 1.0], [1.0, 2.0], [1.0, 3.0]]
+    assert calls == [("batch", 2), ("batch", 1)]
+    fail["batch"] = True
+    calls.clear()
+    assert embedder.embed(["a", "bb"]) == [[0.0, 1.0], [0.0, 2.0]]
+    assert calls[-2:] == [("one", 1), ("one", 1)]
+
+
+def test_delivery_control_fields_profile_and_fallback(tw_run_dir, monkeypatch):
+    draft_md(tw_run_dir)
+    monkeypatch.delenv("CLIO_DOCX_PROFILE", raising=False)
+    out_dir = tw_run_dir / "ut" / "v2_2026-12-24"
+    (tw_run_dir / "protocol.md").write_text(
+        "## OUTPUTPATHS\n\nStyrfält (output):\n\n```\nword: true\nsave_to: " + str(out_dir).replace("\\", "/")
+        + "\n```\n", encoding="utf-8")
+    assert delivery.control_fields(tw_run_dir) == {"word": True, "save_to": str(out_dir).replace("\\", "/")}
+    tried = []
+
+    def word(md, level, profile, created):
+        tried.append(profile)
+        if profile == "research":
+            raise rw.WordError("okänd profil")
+        out = md.with_suffix(".docx")
+        out.write_bytes(b"x")
+        return out
+    proto = tw.protocol(output={"profile": "research"})
+    res = delivery.deliver(tw_run_dir, proto, 1, "r", word_fn=word, index_fn=lambda *a: None, today="2026-12-24")
+    assert tried == ["research", "aiab"] and res.profile == "aiab" and res.docx
+    assert res.copied_to == Path(str(out_dir).replace("\\", "/"))    # slutar på v2_ – ingen extra nivå
+    assert (res.copied_to / "clio-research-021.md").exists()

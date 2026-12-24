@@ -3,15 +3,16 @@ delivery.py
 S4 i research-pipeline v2: leveransen efter godkänd granskning.
 
     1. final.md  (kopia av det godkända utkastet)
-    2. final.docx via `node clio-docx/md2docx.js <in> <out> --profile $CLIO_DOCX_PROFILE`
-       (standard aiab; spår B levererar profilen research). Nivå snabb ger ingen Word.
-    3. kopia till save_to/v2_<datum>/ (Dropbox på servern, /mnt/wde2/Dropbox/...):
+    2. final.docx via `node clio-docx/md2docx.js <in> <out> --profile <profil>`: $CLIO_DOCX_PROFILE,
+       annars protokollets Profil, annars aiab; misslyckas profilen görs ett försök med aiab.
+       Nivå snabb och `word: false` ger ingen Word.
+    3. kopia till save_to/v2_<datum>/ (save_to som slutar på v2_… används som den är) (Dropbox på servern, /mnt/wde2/Dropbox/...):
        rapporten (.md, .docx), granskningen, referenskontrollen och källunderlaget
     4. Qdrant-indexering (vigil_research); saknas Qdrant loggas det och leveransen fortsätter
     (statusmailet skickas av pipeline.py efter leveransen, med Word bifogad)
 
 save_to bestäms i ordning: protokollets output.save_to (JSON-protokoll eller
-`main.py --save-to`), sedan Markdown-raden i protokollets OUTPUTPATHS omräknad till
+`main.py --save-to`), sedan `save_to:` i protokollets kodblock "Styrfält (output)", sedan Markdown-raden i protokollets OUTPUTPATHS omräknad till
 serverns Dropbox (CLIO_DROPBOX_ROOT, standard /mnt/wde2/Dropbox) om mappen finns.
 Ingen save_to → filerna finns bara i körkatalogen (loggas).
 
@@ -41,6 +42,7 @@ __version__ = "1.0.0"
 
 DEFAULT_PROFILE = "aiab"
 DROPBOX_ROOT_DEFAULT = "/mnt/wde2/Dropbox"
+_CONTROL_RE = re.compile(r"Styrfält \(output\):?\s*```[^\n]*\n(.*?)```", re.DOTALL)
 _OUTPUTPATH_RE = re.compile(r"Rapport \(Markdown\):\s*(\S.*?\.md)\s*$", re.MULTILINE)
 
 log = logging.getLogger(__name__)
@@ -53,6 +55,7 @@ class DeliveryResult:
     copied_to: Path | None = None
     copied: list[str] = field(default_factory=list)
     indexed: bool = False
+    profile: str | None = None
     problems: list[str] = field(default_factory=list)
 
     def summary(self) -> str:
@@ -64,14 +67,38 @@ class DeliveryResult:
         return ", ".join(parts)
 
 
-def docx_profile() -> str:
-    return os.environ.get("CLIO_DOCX_PROFILE", DEFAULT_PROFILE)
+def docx_profile(protocol: dict | None = None) -> str:
+    """$CLIO_DOCX_PROFILE, annars protokollets Profil (METADATA), annars aiab."""
+    return (os.environ.get("CLIO_DOCX_PROFILE") or ((protocol or {}).get("output") or {}).get("profile")
+            or DEFAULT_PROFILE)
+
+
+def control_fields(run_dir: Path) -> dict:
+    """Styrfälten i protokollets kodblock "Styrfält (output)" (mall v2, spår C): word, save_to."""
+    md = Path(run_dir) / "protocol.md"
+    if not md.exists():
+        return {}
+    text = md.read_text(encoding="utf-8", errors="replace")
+    m = _CONTROL_RE.search(text)
+    if not m:
+        return {}
+    fields = {}
+    for line in m.group(1).splitlines():
+        key, sep, value = line.partition(":")
+        if sep and key.strip() in ("word", "save_to"):
+            fields[key.strip()] = value.strip()
+    if "word" in fields:
+        fields["word"] = fields["word"].lower() not in ("false", "nej", "no", "0")
+    return fields
 
 
 def resolve_save_to(run_dir: Path, protocol: dict) -> Path | None:
     output = protocol.get("output") or {}
     if output.get("save_to"):
         return Path(output["save_to"])
+    control = control_fields(run_dir)
+    if control.get("save_to") and Path(control["save_to"]).is_absolute():
+        return Path(control["save_to"])
     md = Path(run_dir) / "protocol.md"
     if md.exists():
         m = _OUTPUTPATH_RE.search(md.read_text(encoding="utf-8", errors="replace"))
@@ -100,11 +127,11 @@ def deliver(run_dir: Path, protocol: dict, version: int, run_id: str, word_fn: C
     result = DeliveryResult(final_md=final)
 
     word_fn = word_fn or (lambda md, lvl, profile, created: rw.build_word(md, lvl, profile=profile, created=created))
-    try:
-        result.docx = word_fn(final, level, docx_profile(), today)
-    except Exception as exc:                            # WordError, saknad node m.m.
-        result.problems.append(f"Word: {exc}")
-        log.warning("[S4] Word misslyckades: %s", exc)
+    profile = docx_profile(protocol)
+    if control_fields(run_dir).get("word") is False or (protocol.get("output") or {}).get("word") is False:
+        log.info("[S4] word: false i protokollet – ingen Word")
+    else:
+        result.docx = _word(word_fn, final, level, profile, today, result)
 
     save_to = resolve_save_to(run_dir, protocol)
     if save_to is not None:
@@ -127,9 +154,24 @@ def deliver(run_dir: Path, protocol: dict, version: int, run_id: str, word_fn: C
     (run_dir / "04_delivery.json").write_text(json.dumps({
         "final_md": str(final), "docx": str(result.docx) if result.docx else None,
         "copied_to": str(result.copied_to) if result.copied_to else None, "copied": result.copied,
-        "indexed": result.indexed, "problems": result.problems, "profile": docx_profile()},
+        "indexed": result.indexed, "problems": result.problems, "profile": result.profile},
         ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     return result
+
+
+def _word(word_fn: Callable, final: Path, level: str, profile: str, today: str,
+          result: DeliveryResult) -> Path | None:
+    """Word med protokollets profil; misslyckas en annan profil än aiab (t.ex. research innan
+    spår B:s clio-docx finns på servern) görs ett nytt försök med aiab."""
+    for prof in dict.fromkeys((profile, DEFAULT_PROFILE)):
+        try:
+            out = word_fn(final, level, prof, today)
+            result.profile = prof
+            return out
+        except Exception as exc:                        # WordError, saknad node m.m.
+            result.problems.append(f"Word ({prof}): {exc}")
+            log.warning("[S4] Word med profil %s misslyckades: %s", prof, exc)
+    return None
 
 
 def _qdrant_reachable() -> bool:

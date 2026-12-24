@@ -14,6 +14,7 @@ logger = logging.getLogger(__name__)
 
 EMBEDDING_MODEL = "bge-m3"
 VECTOR_SIZE = 1024
+BATCH_SIZE = 32
 
 _OLLAMA_HOST = os.getenv("OLLAMA_HOST", "http://localhost:11434")
 
@@ -28,6 +29,19 @@ def embed(texts: list[str]) -> list[list[float]]:
 
     client = ollama.Client(host=_OLLAMA_HOST)
     all_vectors: list[list[float]] = []
+
+    # Batchvis via /api/embed när klienten har det (snabbare för många textbitar);
+    # annars, eller om batchen misslyckas, en text i taget som tidigare.
+    if hasattr(client, "embed") and len(texts) > 1:
+        try:
+            for i in range(0, len(texts), BATCH_SIZE):
+                resp = client.embed(model=EMBEDDING_MODEL, input=texts[i:i + BATCH_SIZE])
+                all_vectors.extend(list(v) for v in resp["embeddings"])
+            if len(all_vectors) == len(texts):
+                return all_vectors
+        except Exception as e:  # faller tillbaka till en i taget
+            logger.info("Ollama batch-embedding misslyckades, en text i taget: %s", e)
+        all_vectors = []
 
     for text in texts:
         try:
