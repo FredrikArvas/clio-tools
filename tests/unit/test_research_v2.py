@@ -198,3 +198,9 @@ def test_record_usage_sums_and_logs(run):
     rs.record_usage(state, run_dir, "S3b_review", cr.MODEL_REVIEWER, usage, 0.25)
     assert state.usage == {"input_tokens": 204, "output_tokens": 14, "cost_usd": 0.75}
     assert "S3b_review" in (run_dir / "run.log").read_text(encoding="utf-8")
+
+
+def test_limit_pattern_5_hour_limit():
+    assert cr.LIMIT_PATTERN.search("success: You've hit your 5-hour limit · resets 8:30pm (Europe/Stockholm)")
+    assert cr.LIMIT_PATTERN.search("You've hit your weekly limit")
+    assert not cr.LIMIT_PATTERN.search("Rapporten diskuterar gränsvärden för 5 kategorier")

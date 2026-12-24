@@ -56,7 +56,9 @@ ROLE_TOOLS = {
 }
 
 LIMIT_PATTERN = re.compile(
-    r"usage limit|hit your limit|limit reached|rate.?limit|overloaded|resets? (at|in)",
+    # "You've hit your limit", "You've hit your 5-hour limit · resets 8:30pm", "weekly limit" …
+    r"usage limit|hit your (?:[\w-]+ )*limit|limit reached|rate.?limit|overloaded"
+    r"|(?:5-hour|weekly|session) limit|resets? (?:at |in )?\d",
     re.IGNORECASE,
 )
 

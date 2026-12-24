@@ -295,3 +295,14 @@ def test_web_find_with_known_title_is_rejected():
               "role": "direkt", "why": "Samma verk.", "query": "q"}]
     new, rejected = collector.web_sources(finds, existing, "standard")
     assert new == [] and rejected[0]["reason"] == "titeln finns redan i underlaget"
+
+
+def test_cap_by_level_gives_each_sub_question_its_turn():
+    # 50 källor nära huvudfrågan, en enda nära delfråga A; taket på snabb är 40
+    def src(i, main, a):
+        return {"title": f"k{i}", "relevance": {"similarity": main}, "_axis_similarity": [main, a]}
+    sources = [src(i, 0.6 - i * 0.001, 0.1) for i in range(50)] + [src(99, 0.345, 0.7)]
+    kept, over = collector.cap_by_level(sources, "snabb")
+    assert len(kept) == 40 and any(s["title"] == "k99" for s in kept)
+    assert all("_axis_similarity" not in s for s in kept + over)
+    assert "delfråga" in over[0]["filtered"]["reason"]

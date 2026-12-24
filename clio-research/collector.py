@@ -182,17 +182,47 @@ def to_sources(raw_hits: list[dict], current_year: int | None = None) -> list[di
 
 
 def cap_by_level(kept: list[dict], level: str) -> tuple[list[dict], list[dict]]:
-    """Behåll de mest lika källorna upp till nivåns kandidattak (det insamlaren får bedöma).
-    Resten blir bortsorterade på likhet."""
+    """Behåll upp till nivåns kandidattak (det insamlaren får bedöma). Resten blir
+    bortsorterade på likhet.
+
+    Finns likhet per delfråga (`_axis_similarity`, huvudfrågan först) turas frågorna om att
+    välja sin mest lika källa som inte redan är vald. Då tränger likheten mot huvudfrågan inte
+    ut hela teman: i 021 föll Cockrell m.fl. (2023, rapportering under pandemin) bort med
+    likhet 0,345 mot huvudfrågan, fast den var en direkt källa för en delfråga."""
     limit = MAX_CANDIDATES_BY_LEVEL[level]
     if len(kept) <= limit:
+        for src in kept:
+            src.pop("_axis_similarity", None)
         return kept, []
     measured = any(s["relevance"].get("similarity") is not None for s in kept)
-    order = sorted(kept, key=lambda s: -(s["relevance"].get("similarity") or 0.0))
-    over = order[limit:]
-    reason = (f"Över gränsen men utanför de {limit} mest lika för nivå {level}." if measured else
-              f"Ingen likhet beräknad (inbäddningen gick inte att köra); utanför de {limit} första "
-              f"i sökordningen för nivå {level}.")
+    n_axes = max((len(s.get("_axis_similarity") or []) for s in kept), default=0)
+    if n_axes > 1:
+        orders = [sorted(range(len(kept)), key=lambda i, a=a: -((kept[i].get("_axis_similarity") or [0.0] * n_axes)[a]))
+                  for a in range(n_axes)]
+        chosen, pos = [], [0] * n_axes
+        picked = set()
+        while len(chosen) < limit:
+            progressed = False
+            for a in range(n_axes):
+                while pos[a] < len(kept) and orders[a][pos[a]] in picked:
+                    pos[a] += 1
+                if pos[a] < len(kept) and len(chosen) < limit:
+                    picked.add(orders[a][pos[a]])
+                    chosen.append(orders[a][pos[a]])
+                    progressed = True
+            if not progressed:
+                break
+        over = [s for i, s in enumerate(kept) if i not in picked]
+        reason = (f"Över gränsen men utanför de {limit} som var mest lika huvudfrågan eller någon "
+                  f"delfråga (frågorna valde i tur och ordning) för nivå {level}.")
+    else:
+        order = sorted(kept, key=lambda s: -(s["relevance"].get("similarity") or 0.0))
+        over = order[limit:]
+        reason = (f"Över gränsen men utanför de {limit} mest lika för nivå {level}." if measured else
+                  f"Ingen likhet beräknad (inbäddningen gick inte att köra); utanför de {limit} första "
+                  f"i sökordningen för nivå {level}.")
+    for src in kept:
+        src.pop("_axis_similarity", None)
     for src in over:
         src["filtered"] = {"stage": "likhet", "reason": reason}
     over_ids = {id(s) for s in over}
@@ -228,7 +258,11 @@ def gather_candidates(run_dir: Path, protocol: dict, level: str, search_fn=None,
     raw, searchlog = search_indexes(protocol, level, search_fn)
     sources = to_sources(raw, current_year)
     question = protocol["question"]["natural_language"]
-    kept, dropped = relevance_filter.coarse_filter(sources, question, embed_fn=embed_fn)
+    kept, dropped = relevance_filter.coarse_filter(
+        sources, question, embed_fn=embed_fn,
+        sub_questions=list(protocol["question"].get("sub_questions") or []))
+    for src in dropped:
+        src.pop("_axis_similarity", None)
     kept, over = cap_by_level(kept, level)
     dropped += over
     sm.assign_numbers(kept)

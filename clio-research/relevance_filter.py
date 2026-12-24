@@ -48,7 +48,7 @@ class RelevanceError(ValueError):
 # ── Steg 1: grovsållning ──────────────────────────────────────────────────────
 
 def coarse_filter(sources: list[dict], question: str, min_similarity: float = MIN_SIMILARITY,
-                  embed_fn=None) -> tuple[list[dict], list[dict]]:
+                  embed_fn=None, sub_questions: list[str] | None = None) -> tuple[list[dict], list[dict]]:
     """Grovsålla källor (i källformatet) på likhet med frågan.
 
     Sätter `relevance.similarity` på varje källa. Källor under gränsen får
@@ -62,6 +62,9 @@ def coarse_filter(sources: list[dict], question: str, min_similarity: float = MI
         question:       Frågeställningen i klartext.
         min_similarity: Gräns för cosinuslikhet.
         embed_fn:       Funktion `list[str] -> list[list[float]]`; standard är Ollama bge-m3.
+        sub_questions:  Delfrågorna. Likheten mot varje delfråga sparas tillfälligt i
+                        `_axis_similarity` (huvudfrågan först) för kandidattakets kvot per
+                        delfråga; gränsen gäller den högsta likheten över frågorna.
 
     Returns:
         (behållna, bortsorterade)
@@ -69,8 +72,9 @@ def coarse_filter(sources: list[dict], question: str, min_similarity: float = MI
     if not sources:
         return [], []
     embed_fn = embed_fn or embed
+    axes = [question] + [q for q in (sub_questions or []) if q]
     try:
-        vectors = embed_fn([question] + [_source_text(s) for s in sources])
+        vectors = embed_fn(axes + [_source_text(s) for s in sources])
     except Exception as e:
         logger.warning("[relevance_filter] Embedding misslyckades (%s) – ingen grovsållning gjord, "
                        "similarity lämnas tom för %d källor", e, len(sources))
@@ -79,13 +83,16 @@ def coarse_filter(sources: list[dict], question: str, min_similarity: float = MI
         return list(sources), []
 
     kept, dropped = [], []
-    for src, vec in zip(sources, vectors[1:]):
-        sim = round(_cosine(vectors[0], vec), 4)
+    for src, vec in zip(sources, vectors[len(axes):]):
+        sims = [round(_cosine(a, vec), 4) for a in vectors[:len(axes)]]
+        sim = sims[0]
         src["relevance"]["similarity"] = sim
-        if sim < min_similarity:
+        if len(axes) > 1:
+            src["_axis_similarity"] = sims
+        if max(sims) < min_similarity:
             src["filtered"] = {
                 "stage": "likhet",
-                "reason": f"Likhet {sim:.2f} med frågan, under gränsen {min_similarity:.2f}.",
+                "reason": f"Likhet {max(sims):.2f} med frågan och delfrågorna, under gränsen {min_similarity:.2f}.",
             }
             dropped.append(src)
         else:
