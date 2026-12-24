@@ -234,7 +234,7 @@ tecken totalt, och insamlaren 600 tecken. Nu:
 - **Hela texten när den ryms.** Opus 5.5 har 1M tokens kontext; provat på servern 2026-12-24
   med 674k tecken (325k tokens) via `claude -p`. Budgeten är 1M tecken källtext för S2 på
   standard/delbar (≈ 400k tokens; lämnar plats för revisionens föregående utkast och svaret),
-  300k på snabb (Sonnet), 900k för granskaren.
+  300k på snabb (Sonnet), 400k för revisioner och granskaren (se Förbrukning).
 - **Annars utdrag per delfråga.** Texten delas i ~1 500 tecken långa bitar; början och
   slutsatsavsnittet tas alltid med; sedan turas huvudfrågan och delfrågorna om att välja sin
   bästa bit. Poäng: bge-m3 via Ollama (cosinus) – det är samma inbäddning som relevansfiltret
@@ -285,6 +285,22 @@ DataCite (Zenodo, OSF, figshare); DOI-uppslagen görs två åt gången med paus/
   `report_lint.quote_found` godtar högst två avbrott om högst 700 tecken när orden i övrigt
   står i följd (citat under sex ord måste stå ordagrant).
 - Ett snabbprov tog ≈ 50 min (S1 ≈ 9 min, S2 med Sonnet ≈ 10 min per utkast).
+
+### Förbrukning och kandidattak (efter 021 delbar, 2026-12-24 kväll)
+021 delbar tog två 5-timmarsfönster: S1 ≈ 1,0M tokens in (Sonnet, mest cacheläsning), sju
+Opus-anrop à 0,47–0,49M (S2 ×4, S3b ×3) ≈ 3,3M, motbevisvarvet 0,64M (Sonnet). Anropen delar
+ingen promptcache (minuter mellan dem), så det som räknas är mängden text.
+- **Revisioner** ser fulltext bara för fokuskällorna: citerade i föregående rapport/register,
+  nämnda i kraven, tillkomna efter första utkastet (motbevis, granskarens intag). Övriga visas
+  med metadata och sammanfattning och märkningen att texten inte visas. Budget 400k tecken
+  (`CLIO_RESEARCH_REVISION_TEXT_CHARS`), cache `02_passages_rev.json`. Första utkastet har kvar 1M.
+- **Granskaren** 400k tecken (tidigare 900k) för citerade källor, utdrag valda per påstående.
+- Uppskattning per delbar-körning med två granskningsvarv: Opus ≈ 3,3M → ≈ 1,5M tokens in.
+- `run.log` visar `cache_läst=` när anropet läste ur promptcachen.
+- **Kandidattaket** (40/80/120) fylls med kvot per delfråga: grovsållningen mäter likhet mot
+  huvudfrågan och varje delfråga, och frågorna turas om att välja sin mest lika källa. Förut
+  rankades bara mot huvudfrågan, och Cockrell m.fl. (2023) föll bort med likhet 0,345.
+- Gränsträffar som "You've hit your 5-hour limit · resets 8:30pm" ger `paused_limit`.
 
 ### S4 `delivery.py` och `notify.py`
 - `final.md`, `final.docx` via `node clio-docx/md2docx.js … --profile $CLIO_DOCX_PROFILE`

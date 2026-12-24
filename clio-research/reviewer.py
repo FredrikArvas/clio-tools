@@ -55,7 +55,7 @@ MAX_READ_FILTERED = 5
 FILTERED_TEXT_CHARS = 120_000
 # Granskaren får källtexterna för de citerade källorna. 900k tecken (≈ 360k tokens) plus
 # utkast, register och kontroller ryms väl i Opus 5.5:s 1M tokens.
-REVIEW_TEXT_BUDGET = int(os.environ.get("CLIO_RESEARCH_REVIEW_TEXT_CHARS", 900_000))
+REVIEW_TEXT_BUDGET = int(os.environ.get("CLIO_RESEARCH_REVIEW_TEXT_CHARS", 400_000))  # 900k gav ~480k tokens per granskning
 
 log = logging.getLogger(__name__)
 

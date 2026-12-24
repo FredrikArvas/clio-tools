@@ -716,3 +716,21 @@ def test_reviewer_sees_protocol_background():
     lines = reviewer._view_lines({"protocol_id": "p", "question": {"natural_language": "Fråga?"},
                                   "context": "En manuell kontroll 2026-11-10 visade X."})
     assert "Bakgrund:" in lines and any("manuell kontroll" in x for x in lines)
+
+
+# ── Förbrukning: revisionen ser text bara för fokuskällorna ──────────────────
+
+def test_revision_focus_and_prompt():
+    import report_writer as rw
+    sources = [{"n": i, "title": f"T{i}", "text_path": f"kallor/k{i}.md", "relevance": {"role": "direkt"},
+                "fetch": {"excerpt": "x" * 50}} for i in range(1, 8)]
+    sources[5]["phase_found"] = "motbevis"
+    sources[6]["relevance"] = {"role": "direkt", "why": "Intagen av granskaren (urvalsfel): x"}
+    focus = rw.revision_focus(sources, "Text [1], [2–3].", {"claims": [{"sources": [4]}]},
+                              ["För in [5] i avsnitt E."])
+    assert focus == {1, 2, 3, 4, 5, 6, 7}
+    focus = rw.revision_focus(sources, "Text [1].", {}, [])
+    assert focus == {1, 6, 7}
+    block = rw.source_block(sources[1], None, text=False)
+    assert rw.NOT_IN_REVISION in block and "<<<TEXT" not in block
+    assert rw._refs("[12, 14] och [3-5] men inte [1–99]") == {12, 14, 3, 4, 5}

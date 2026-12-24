@@ -150,8 +150,9 @@ def record_usage(state: RunState, run_dir: Path, step: str, model: str, usage: d
     state.usage["input_tokens"] += input_tokens
     state.usage["output_tokens"] += output_tokens
     state.usage["cost_usd"] = round(state.usage["cost_usd"] + cost_usd, 4)
+    cached = int(usage.get("cache_read_input_tokens", 0))
     append_run_log(run_dir, f"{step}  {model}  in={input_tokens}  out={output_tokens}  "
-                            f"ref_usd={cost_usd:.4f}")
+                            f"ref_usd={cost_usd:.4f}" + (f"  cache_läst={cached}" if cached else ""))
 
 
 # ── Versioned artefacts ───────────────────────────────────────────────────────
