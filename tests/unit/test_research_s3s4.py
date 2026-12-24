@@ -635,3 +635,31 @@ def test_child_env_raises_output_ceiling_per_model():
     draft = rw.Draft(1, "delbar", True, result=ClaudeResult("ok", model=cr.MODEL_ANALYST,
                                                             usage={"output_tokens": 40000}))
     assert draft.response_meta()["ceiling"] == 128000
+
+
+def test_http_doi_lookup_datacite_fallback_and_429_retry(monkeypatch):
+    monkeypatch.setattr(ref_checker.time, "sleep", lambda s: None)
+
+    class Resp:
+        def __init__(self, code, data=None, headers=None):
+            self.status_code, self._data, self.headers = code, data, headers or {}
+
+        def json(self):
+            return self._data
+
+    class Session:
+        def __init__(self, answers):
+            self.answers, self.headers, self.urls = answers, {}, []
+
+        def get(self, url, headers=None, timeout=None):
+            self.urls.append(url)
+            return self.answers.pop(0)
+
+    sess = Session([Resp(429, headers={"Retry-After": "1"}), Resp(404),
+                    Resp(200, {"data": {"attributes": {"titles": [{"title": "Zenodo-rapport"}]}}})])
+    http = ref_checker.Http(session=sess)
+    status, item, err = http.crossref("10.5281/zenodo.1")
+    assert status == 200 and item["title"] == ["Zenodo-rapport"] and item["registry"] == "datacite"
+    assert sess.urls[0] == sess.urls[1] and "api.datacite.org" in sess.urls[2]
+    http = ref_checker.Http(session=Session([Resp(404), Resp(404)]))
+    assert http.crossref("10.1/x")[0] == 404

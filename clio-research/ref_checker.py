@@ -8,7 +8,7 @@ Kontroller:
     K2 varje post i källförteckningen citeras i texten                 MÅSTE
     K3 varje [n] (text, källförteckning, register) finns i 01_sources  MÅSTE
     K4 källförteckningens DOI/URL stämmer med 01_sources.json          MÅSTE
-    K5 DOI finns i CrossRef                                            BÖR (404) / noteras (nätfel)
+    K5 DOI finns i CrossRef eller DataCite                             BÖR (404) / noteras (nätfel)
     K6 CrossRef-titeln liknar titeln i underlaget                      BÖR
     K7 URL svarar 200/3xx; 403/401/429 noteras men avvisas inte        BÖR (404/410/5xx, DNS)
     K8 bärande påstående (belagt) vilar bara på källor utan läsbar text MÅSTE
@@ -29,6 +29,7 @@ import json
 import logging
 import re
 import sys
+import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from difflib import SequenceMatcher
@@ -45,8 +46,11 @@ from contact import redact  # noqa: E402
 __version__ = "1.0.0"
 
 CROSSREF_WORK = "https://api.crossref.org/works/"
+DATACITE_DOI = "https://api.datacite.org/dois/"
 TIMEOUT_S = 20
-WORKERS = 8
+WORKERS = 8                     # URL-kontroller (olika värdar)
+DOI_WORKERS = 2                 # CrossRef svarar 429 vid fler samtidiga anrop (provkörning 2026-12-24)
+RETRIES = 3
 TITLE_SIMILARITY_MIN = 0.6
 URL_CACHE = "03_urlcache.json"
 NOTED_STATUSES = (401, 403, 405, 406, 429)     # utgivare som nekar robotar: noteras, avvisas inte
@@ -126,18 +130,38 @@ class Http:
             return None, type(exc).__name__
 
     def crossref(self, doi: str) -> tuple[int | None, dict | None, str | None]:
+        """Metadata för en DOI: CrossRef först, DataCite som reserv (Zenodo, OSF, figshare och
+        många preprints registreras där och finns inte i CrossRef). 429 → kort paus och nytt
+        försök (högst RETRIES gånger), annars inga omförsök."""
         from connectors.crossref import _headers
-        headers = _headers()            # kontaktadressen går i huvudet, aldrig i URL:en
-        try:
-            r = self.session.get(CROSSREF_WORK + doi, headers=headers, timeout=TIMEOUT_S)
-        except self.requests.RequestException as exc:
-            return None, None, type(exc).__name__
-        if r.status_code != 200:
-            return r.status_code, None, None
-        try:
-            return 200, (r.json() or {}).get("message"), None
-        except ValueError:
-            return 200, None, "ogiltig JSON"
+        status, item, error = self._get_json(CROSSREF_WORK + doi, _headers())   # adressen i huvudet
+        if status == 200 and item is not None:
+            return 200, item.get("message"), None
+        if status == 404:
+            d_status, d_item, d_error = self._get_json(DATACITE_DOI + doi, {"User-Agent": USER_AGENT})
+            if d_status == 200 and d_item:
+                attrs = ((d_item.get("data") or {}).get("attributes") or {})
+                titles = [t.get("title") for t in attrs.get("titles") or [] if isinstance(t, dict)]
+                return 200, {"title": titles[:1], "registry": "datacite"}, None
+        return status, None, error
+
+    def _get_json(self, url: str, headers: dict) -> tuple[int | None, dict | None, str | None]:
+        for attempt in range(RETRIES + 1):
+            try:
+                r = self.session.get(url, headers=headers, timeout=TIMEOUT_S)
+            except self.requests.RequestException as exc:
+                return None, None, type(exc).__name__
+            if r.status_code == 429 and attempt < RETRIES:
+                wait = r.headers.get("Retry-After", "")
+                time.sleep(min(30.0, float(wait)) if wait.replace(".", "", 1).isdigit() else 2.0 * (attempt + 1))
+                continue
+            if r.status_code != 200:
+                return r.status_code, None, None
+            try:
+                return 200, r.json() or {}, None
+            except ValueError:
+                return 200, None, "ogiltig JSON"
+        return 429, None, None
 
 
 # ── Hjälp ─────────────────────────────────────────────────────────────────────
@@ -239,7 +263,7 @@ def check_doi(src: dict, http, out: RefcheckResult) -> None:
         return
     if status == 404:
         out.findings.append(rl.Finding(SHOULD, "K5 doi", f"[{n}]",
-                                       f"DOI {doi} finns inte i CrossRef. Kontrollera att källan är rätt "
+                                       f"DOI {doi} finns varken i CrossRef eller DataCite. Kontrollera att källan är rätt "
                                        "identifierad; bygg inte bärande påståenden enbart på den."))
         return
     if status != 200 or not item:
@@ -289,8 +313,9 @@ def check(run_dir: Path, markdown: str, sources: list[dict], claims: list | None
         cache = {k: tuple(v) for k, v in _load_cache(run_dir).items()}
         with_doi = [by_n[n] for n in cited if by_n[n].get("doi")]
         with_url = [by_n[n] for n in cited if not by_n[n].get("doi") and by_n[n].get("url")]
-        with ThreadPoolExecutor(max_workers=WORKERS) as pool:
+        with ThreadPoolExecutor(max_workers=DOI_WORKERS) as pool:
             list(pool.map(lambda s: check_doi(s, http, out), with_doi))
+        with ThreadPoolExecutor(max_workers=WORKERS) as pool:
             list(pool.map(lambda s: check_url(s, http, cache, out), with_url))
         _save_cache(run_dir, {k: list(v) for k, v in cache.items()})
         out.checked["doi"] = len(with_doi)
