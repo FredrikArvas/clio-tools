@@ -529,3 +529,21 @@ def test_quote_found_ignores_quote_mark_style():
                             "“junk drawer” of objects")
     assert rl.quote_found("it transformed a phenomenon with clear observational signatures into a "
                           "'junk drawer' of objects", hay)
+
+
+def test_quote_found_tolerates_pdf_page_break_artifacts():
+    hay = rl.normalize_text(
+        "that conventional explanations are progressively eliminated,\nand any phenomenon that cannot be "
+        "attributed to a known\nexplanation is considered to be part of the residual category\n"
+        "71\u2003 Greg Eghigian has already published about boundary-work in the context of\n"
+        "UAP research, cf. Eghigian, 2021.\nof \u2018UAP.\u2019 The next sentence. "
+        "the archetypes are not isolated\n\u2081\n\nislands but contiguous domains in a continuous space.")
+    assert rl.quote_found("conventional explanations are progressively eliminated, and any phenomenon that "
+                          "cannot be attributed to a known explanation is considered to be part of the "
+                          "residual category of 'UAP.'", hay)
+    assert rl.quote_found("the archetypes are not isolated islands but contiguous domains", hay)
+    # ord som saknas eller står i fel ordning godtas inte
+    assert not rl.quote_found("the archetypes are isolated islands but contiguous domains", hay)
+    assert not rl.quote_found("islands but contiguous domains the archetypes are not isolated", hay)
+    # korta citat måste stå ordagrant
+    assert not rl.quote_found("progressively eliminated, and any", rl.normalize_text("progressively eliminated, xx and any"))

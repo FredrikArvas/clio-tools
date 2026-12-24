@@ -258,7 +258,9 @@ def normalize_text(text: str) -> str:
 
 
 def quote_found(quote: str, haystack: str) -> bool:
-    """Sant om citatet finns i texten. '…' delar citatet i delar som ska hittas i ordning."""
+    """Sant om citatet finns i texten. '…' delar citatet i delar som ska hittas i ordning.
+    Hittas en del inte ordagrant prövas den ord för ord med högst två avbrott (PDF-text där en
+    fotnot, ett sidhuvud eller ett lösryckt tecken hamnat mitt i meningen vid sidbrytningen)."""
     fragments = [normalize_text(f) for f in _ELLIPSIS_RE.split(quote or "")]
     fragments = [f.strip(" '") for f in fragments if len(f.strip(" '")) >= MIN_FRAGMENT_CHARS]
     if not fragments:
@@ -266,10 +268,51 @@ def quote_found(quote: str, haystack: str) -> bool:
     pos = 0
     for frag in fragments:
         idx = haystack.find(frag, pos)
-        if idx < 0:
+        if idx >= 0:
+            pos = idx + len(frag)
+            continue
+        end = _aligned_end(frag, haystack, pos)
+        if end is None:
             return False
-        pos = idx + len(frag)
+        pos = end
     return True
+
+
+_WORD_RE = re.compile(r"\w+", re.UNICODE)
+MAX_QUOTE_BREAKS = 2            # avbrott i källtexten som tolereras inne i ett citat
+MAX_BREAK_CHARS = 700           # högst så många tecken per avbrott (en fotnot, ett sidhuvud)
+MIN_ALIGNED_WORDS = 6           # kortare citat måste finnas ordagrant
+
+
+def _aligned_end(fragment: str, haystack: str, start: int) -> int | None:
+    """Slutposition om citatets ord finns i följd i texten med högst MAX_QUOTE_BREAKS avbrott,
+    vart och ett kortare än MAX_BREAK_CHARS; annars None. Varje stycke mellan avbrotten måste
+    vara minst tre ord (sista minst två), så att enstaka vanliga ord inte räcker."""
+    words = _WORD_RE.findall(fragment)
+    if len(words) < MIN_ALIGNED_WORDS:
+        return None
+    hay = [(m.group(0), m.start(), m.end()) for m in _WORD_RE.finditer(haystack, start)]
+    anchor = words[:3]
+    for i in range(len(hay) - 2):
+        if [h[0] for h in hay[i:i + 3]] != anchor:
+            continue
+        j, k, breaks, run = 0, i, 0, 0
+        while j < len(words) and k < len(hay):
+            if hay[k][0] == words[j]:
+                j, k, run = j + 1, k + 1, run + 1
+                continue
+            if breaks >= MAX_QUOTE_BREAKS or run < 3:
+                break
+            nxt = words[j:j + 3]
+            limit = hay[k][1] + MAX_BREAK_CHARS
+            jump = next((m for m in range(k + 1, len(hay)) if hay[m][1] > limit or
+                         [h[0] for h in hay[m:m + len(nxt)]] == nxt), None)
+            if jump is None or hay[jump][1] > limit:
+                break
+            k, breaks, run = jump, breaks + 1, 0
+        if j == len(words) and run >= 2:
+            return hay[k - 1][2]
+    return None
 
 
 def source_haystack(source: dict, run_dir: Path | None) -> str:
