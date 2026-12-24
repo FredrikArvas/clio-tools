@@ -244,6 +244,10 @@ def _split_regions(sections: list[Section]) -> tuple[list[Section], list[Section
 
 # ── Normalisering för citatsökning ────────────────────────────────────────────
 
+_CJK = "\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uff66-\uff9f\u3000-\u303f"
+_CJK_GAP_RE = re.compile(rf"(?<=[{_CJK}]) (?=[{_CJK}])")
+
+
 def normalize_text(text: str) -> str:
     """Gör källtext och citat jämförbara: ligaturer, citattecken, bindestreck och blanktecken."""
     s = unicodedata.normalize("NFKC", text or "")
@@ -252,6 +256,7 @@ def normalize_text(text: str) -> str:
     s = s.translate(str.maketrans({"’": "'", "‘": "'", "‚": "'", "“": "'", "”": "'", "„": "'",
                                    "«": "'", "»": "'", '"': "'", "–": "-", "—": "-", "‐": "-", "‑": "-"}))
     s = re.sub(r"\s+", " ", s).lower()
+    s = _CJK_GAP_RE.sub("", s)                # radbrytning mellan kinesiska/japanska tecken är inget ordmellanrum
     s = re.sub(r"(\w)- (\w)", r"\1\2", s)     # avstavning över radbrytning i PDF-text
     s = re.sub(r"[*_`]", "", s)
     return s.strip()

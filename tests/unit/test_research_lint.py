@@ -547,3 +547,9 @@ def test_quote_found_tolerates_pdf_page_break_artifacts():
     assert not rl.quote_found("islands but contiguous domains the archetypes are not isolated", hay)
     # korta citat måste stå ordagrant
     assert not rl.quote_found("progressively eliminated, and any", rl.normalize_text("progressively eliminated, xx and any"))
+
+
+def test_quote_found_cjk_line_break_is_not_a_space():
+    hay = rl.normalize_text("現在のUFO 学では、この分類に第4 種\n接近遭遇としてアブダクションが加えられる［ピクネット］。")
+    assert rl.quote_found("この分類に第4 種接近遭遇としてアブダクションが加えられる", hay)
+    assert rl.normalize_text("UFO 学") == "ufo 学"           # latinskt + CJK rörs inte
