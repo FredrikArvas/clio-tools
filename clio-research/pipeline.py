@@ -229,9 +229,16 @@ def step_analyse(ctx: RunContext) -> rs.RunState | None:
 
 
 def _send_back(ctx: RunContext, requirements: list[str], why: str) -> rs.RunState | None:
-    """Tillbaka till S2 med en kravlista ur S3, eller needs_human när varven är slut."""
+    """Tillbaka till S2 med en kravlista ur S3, eller needs_human när varven är slut.
+    Ett manuellt reviderat utkast revideras aldrig automatiskt."""
     state = ctx.state
     version = state.draft_version
+    if state.manual_draft == version:
+        _requirements_file(ctx.run_dir, version).write_text(json.dumps(
+            {"version": version, "from": why, "manual": True, "requirements": requirements},
+            ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        return ctx.stop("needs_human", f"{why} i det manuellt reviderade utkastet v{version} "
+                                       f"({len(requirements)} krav); ingen automatisk revision")
     if state.review_round >= ctx.max_review_rounds:
         return ctx.stop("needs_human", f"{why} i utkast v{version} efter {state.review_round} granskningsvarv")
     _requirements_file(ctx.run_dir, version).write_text(json.dumps(
@@ -243,6 +250,34 @@ def _send_back(ctx: RunContext, requirements: list[str], why: str) -> rs.RunStat
             f"av {ctx.max_review_rounds}, {len(requirements)} krav)")
     rs.set_status(state, "revising", "S2_analyse", note=why)
     ctx.save()
+    return None
+
+
+def step_manual(ctx: RunContext) -> rs.RunState | None:
+    """Rapportkontroll för ett manuellt reviderat utkast (--manual-draft). MÅSTE ger
+    needs_human; annars S3a och ett extra granskningsvarv."""
+    import report_writer as rw
+    state = ctx.state
+    version = state.draft_version
+    rs.set_status(state, "reviewing", "S2_manual")
+    ctx.save()
+    md_path = rs.draft_path(ctx.run_dir, version)
+    claims_path = ctx.run_dir / f"02_claims_v{version}.json"
+    register = json.loads(claims_path.read_text(encoding="utf-8")) if claims_path.exists() else {"claims": []}
+    draft = rw.Draft(version=version, level=ctx.level, ok=True, md_path=md_path,
+                     claims_path=claims_path if claims_path.exists() else None,
+                     markdown=md_path.read_text(encoding="utf-8"), register=register, complete=True)
+    lint = ctx.steps.check(ctx.run_dir, ctx.protocol, draft)
+    _lint_file(ctx.run_dir, version).write_text(json.dumps(
+        {"version": version, "status": lint.status, "must": len(lint.must), "should": len(lint.should),
+         "manual": True, "requirements": lint.requirements()}, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8")
+    ctx.log(f"rapportkontroll v{version} (manuellt reviderat): {lint.status}, MÅSTE {len(lint.must)}, "
+            f"BÖR {len(lint.should)}")
+    if lint.status != "PASS":
+        return ctx.stop("needs_human", f"MÅSTE-fel i rapportkontrollen av det manuellt reviderade "
+                                       f"utkastet v{version}; se 03_lint_v{version}.md")
+    ctx.advance("S3a_refcheck")
     return None
 
 
@@ -301,7 +336,8 @@ def step_review(ctx: RunContext) -> rs.RunState | None:
     if stopped is not None:
         return stopped
     version = state.draft_version
-    ctx.log(f"S3b granskning av utkast v{version} (ny session)")
+    ctx.log(f"S3b granskning av utkast v{version} (ny session"
+            + (", manuellt reviderat, extra varv utanför varvtaket)" if state.manual_draft == version else ")"))
     review = ctx.steps.review(ctx.run_dir, ctx.protocol, version, state.review_round + 1,
                               ctx.max_review_rounds, runner=ctx.steps.runner)
     for label, call in review.calls:
@@ -340,6 +376,10 @@ def step_deliver(ctx: RunContext) -> rs.RunState | None:
     result = ctx.steps.deliver(ctx.run_dir, ctx.protocol, version, state.run_id)
     ctx.log(f"S4_deliver: {result.summary()}")
     reviewed = "granskat och godkänt" if ctx.level != "snabb" else "kontrollerat (ingen granskning på nivå snabb)"
+    if state.manual_draft == version:
+        reviewed = "manuellt reviderat, " + reviewed + " i ett extra granskningsvarv"
+        _mark_delivery(ctx.run_dir, version, state.review_round)
+        ctx.log(f"S4_deliver: utkast v{version} är manuellt reviderat (markerat i Metod och 04_delivery.json)")
     note = f"utkast v{version} {reviewed}; {result.summary()}"
     stopped = ctx.stop("ready_for_human", note)
     attachments = [result.docx] if result.docx else [result.final_md]
@@ -352,9 +392,22 @@ def step_deliver(ctx: RunContext) -> rs.RunState | None:
     return stopped
 
 
+def _mark_delivery(run_dir: Path, version: int, rounds: int) -> None:
+    path = run_dir / "04_delivery.json"
+    try:
+        data = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    except json.JSONDecodeError:
+        data = {}
+    data["manual_draft"] = {"version": version, "after_review_rounds": rounds,
+                            "note": "Sista versionen är manuellt reviderad och granskad i ett extra "
+                                    "varv utanför varvtaket."}
+    path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
 STEP_HANDLERS: dict[str, Callable[[RunContext], rs.RunState | None]] = {
     "S1_collect": step_collect,
     "S2_analyse": step_analyse,
+    "S2_manual": step_manual,
     "S3a_refcheck": step_refcheck,
     "S3b_review": step_review,
     "S4_deliver": step_deliver,

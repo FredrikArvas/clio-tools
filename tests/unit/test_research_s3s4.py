@@ -775,3 +775,67 @@ def test_core_normalize_tolerates_empty_lists():
             "yearPublished": "2020"}
     out = core_api._normalize(item)
     assert out["fulltext_url"] is None and out["journal"] == "J" and out["authors"] == []
+
+
+# ── Manuellt reviderat utkast (--manual-draft) ───────────────────────────────
+
+def _needs_human_after_rounds(env):
+    state, run_dir, protocol = start(env, "standard")
+    runner = Runner(analyst=[tw.response(), tw.response()],
+                    reviewer=[review_json("REVISE", [MUST_REQ]), review_json("REVISE", [MUST_REQ])])
+    state = main.run_pipeline(state, run_dir, protocol, flow_steps(runner, Notes()))
+    assert state.status == "needs_human" and state.draft_version == 2
+    manual = run_dir.parent / "manual"
+    manual.mkdir()
+    (manual / "v3.md").write_text((run_dir / "02_draft_v2.md").read_text(encoding="utf-8"), encoding="utf-8")
+    (manual / "v3.json").write_text((run_dir / "02_claims_v2.json").read_text(encoding="utf-8"), encoding="utf-8")
+    return state, run_dir, manual
+
+
+def test_manual_draft_pass_is_delivered_and_marked(env):
+    state, run_dir, manual = _needs_human_after_rounds(env)
+    runner = Runner(reviewer=[review_json("PASS", [SHOULD_REQ])])
+    notes = Notes()
+    code = main.cmd_resume(state.run_id, force=True, steps=flow_steps(runner, notes),
+                           manual_draft=str(manual / "v3.md"), manual_claims=str(manual / "v3.json"))
+    state = rs.load_state(run_dir)
+    assert code == 0 and state.status == "ready_for_human" and state.manual_draft == 3
+    assert [r for r, _ in runner.calls] == ["reviewer"]                    # ingen ny analys
+    final = (run_dir / "final.md").read_text(encoding="utf-8")
+    assert "Manuell revision: version 3 är reviderad av en människa efter 1 granskningsvarv" in final
+    claims = json.loads((run_dir / "02_claims_v3.json").read_text(encoding="utf-8"))
+    assert claims["draft"] == 3 and claims["manual"] is True
+    delivery_json = json.loads((run_dir / "04_delivery.json").read_text(encoding="utf-8"))
+    assert delivery_json["manual_draft"]["version"] == 3
+    log = (run_dir / rs.LOG_FILE).read_text(encoding="utf-8")
+    assert "manuellt reviderat utkast importerat som v3" in log and "extra varv utanför varvtaket" in log
+    assert "manuellt reviderat" in state.history[-1]["note"]
+    assert notes.sent[-1][0].startswith("klar för läsning")
+
+
+def test_manual_draft_revise_goes_to_needs_human_without_revision(env):
+    state, run_dir, manual = _needs_human_after_rounds(env)
+    runner = Runner(reviewer=[review_json("REVISE", [MUST_REQ])])
+    code = main.cmd_resume(state.run_id, force=True, steps=flow_steps(runner, Notes()),
+                           manual_draft=str(manual / "v3.md"))             # registret från v2 kopieras
+    state = rs.load_state(run_dir)
+    assert code == 4 and state.status == "needs_human" and state.draft_version == 3
+    assert "ingen automatisk revision" in state.history[-1]["note"]
+    assert [r for r, _ in runner.calls] == ["reviewer"]
+    assert json.loads((run_dir / "02_claims_v3.json").read_text(encoding="utf-8"))["copied_from"] == 2
+    assert json.loads((run_dir / "03_requirements_v3.json").read_text(encoding="utf-8"))["manual"] is True
+    assert not (run_dir / "final.md").exists()
+
+
+def test_manual_draft_requires_force_needs_human_and_valid_claims(env, capsys):
+    state, run_dir, manual = _needs_human_after_rounds(env)
+    assert main.cmd_resume(state.run_id, manual_draft=str(manual / "v3.md")) == main.EXIT_PROTOCOL
+    (manual / "bad.json").write_text("{inte json", encoding="utf-8")
+    assert main.cmd_resume(state.run_id, force=True, manual_draft=str(manual / "v3.md"),
+                           manual_claims=str(manual / "bad.json")) == main.EXIT_PROTOCOL
+    assert rs.load_state(run_dir).draft_version == 2                        # inget importerat
+    state = rs.load_state(run_dir)
+    state.status = "ready_for_human"
+    rs.save_state(state, run_dir)
+    assert main.cmd_resume(state.run_id, force=True, manual_draft=str(manual / "v3.md")) == main.EXIT_PROTOCOL
+    assert "kräver status needs_human" in capsys.readouterr().out

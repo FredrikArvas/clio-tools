@@ -42,7 +42,7 @@ STATE_FILE = "state.json"
 LOG_FILE   = "run.log"
 MAX_REVISION_ROUNDS = 2
 
-STEPS = ("S1_collect", "S2_analyse", "S3a_refcheck", "S3b_review", "S4_deliver")
+STEPS = ("S1_collect", "S2_analyse", "S2_manual", "S3a_refcheck", "S3b_review", "S4_deliver")
 
 STATUSES = (
     "inbox", "collecting", "analysing", "reviewing", "revising",
@@ -65,6 +65,7 @@ class RunState:
     revision_round: int = 0          # rapportkontrollens revisioner (per granskningsvarv)
     review_round: int = 0            # revisioner efter S3a/S3b
     counter_done: bool = False       # motbevisvarvet (B15) kört
+    manual_draft: int | None = None  # version som en människa reviderat (--manual-draft)
     paused_step: str | None = None
     started: str = field(default_factory=lambda: _now())
     updated: str = field(default_factory=lambda: _now())

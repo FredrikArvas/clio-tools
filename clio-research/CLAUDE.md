@@ -209,9 +209,17 @@ påståenderegistret). Ett MÅSTE ger `REVISE`. Avsnittsordningen per nivå
 python3 clio-research/main.py --protocol clio-research-NNN [--niva snabb|standard|delbar]
 python3 clio-research/main.py --resume <run_id> [--force]   # efter paused_limit, avbrott (--force efter needs_human)
 python3 clio-research/main.py --list | --status <run_id>
+python3 clio-research/main.py --resume <run_id> --force --manual-draft FIL [--manual-claims FIL]
 ```
 
-Slutkod: 0 `ready_for_human`, 2 protokollfel, 3 `paused_limit`, 4 `needs_human`.
+`--manual-draft` (efter `needs_human`): utkastet kopieras in som nästa version (`02_draft_vN.md`,
+registret som `02_claims_vN.json`; utan `--manual-claims` kopieras föregående versions register),
+och en rad i Metod säger att versionen är manuellt reviderad. Flödet kör steget `S2_manual`
+(rapportkontroll; MÅSTE → `needs_human`), S3a och ett extra granskningsvarv utanför varvtaket.
+PASS → S4 som vanligt, med `manual_draft` i `04_delivery.json`, run.log och statusmailet.
+REVISE (eller MÅSTE i S3a) → `needs_human` utan automatisk revision (`03_requirements_vN.json`).
+
+Slutkod: 0 `ready_for_human`, 2 protokollfel (även ogiltigt `--manual-draft`), 3 `paused_limit`/`paused_auth`, 4 `needs_human`.
 
 - `protocol_parser.py` läser mallen (`inbox/<id>.md`, PROMPT_TEMPLATE v2.0) eller JSON. Nya fält:
   `Nivå` (standard om inget anges) och `Spridning` (intern). Huvudfråga, Del 3 och minst en sökterm krävs;

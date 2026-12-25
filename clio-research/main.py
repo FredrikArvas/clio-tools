@@ -54,8 +54,23 @@ def cmd_run(protocol_ref: str, niva: str | None = None, steps: Steps | None = No
     return exit_code(state)
 
 
-def cmd_resume(run_id: str, force: bool = False, steps: Steps | None = None) -> int:
+def cmd_resume(run_id: str, force: bool = False, steps: Steps | None = None,
+               manual_draft: str | None = None, manual_claims: str | None = None) -> int:
     state, run_dir, protocol = run_control.open_run(run_id)
+    if manual_draft:
+        if not force:
+            print("--manual-draft kräver --force")
+            return EXIT_PROTOCOL
+        try:
+            version = run_control.import_manual_draft(state, run_dir, Path(manual_draft),
+                                                      Path(manual_claims) if manual_claims else None)
+        except (OSError, ValueError) as exc:
+            print(f"{run_id}: {exc}")
+            return EXIT_PROTOCOL
+        print(f"{run_id}: manuellt reviderat utkast importerat som v{version}")
+        state = run_pipeline(state, run_dir, protocol, steps)
+        _print_state(state)
+        return exit_code(state)
     if not run_control.prepare_resume(state, run_dir, force):
         print(f"{run_id}: status {state.status}, inget att återuppta"
               + (" (använd --force)" if state.status == "needs_human" else ""))
@@ -120,6 +135,10 @@ def main(argv: list[str] | None = None) -> int:
     group.add_argument("--resume", metavar="RUN_ID", help="Återuppta pausad eller avbruten körning")
     parser.add_argument("--niva", choices=("snabb", "standard", "delbar"), help="Skriver över protokollets nivå")
     parser.add_argument("--force", action="store_true", help="--resume även efter needs_human")
+    parser.add_argument("--manual-draft", metavar="FIL",
+                        help="Med --resume --force efter needs_human: manuellt reviderat utkast som nästa "
+                             "version; rapportkontroll, S3a och ett extra granskningsvarv (REVISE → needs_human)")
+    parser.add_argument("--manual-claims", metavar="FIL", help="Register (02_claims-format) till --manual-draft")
     parser.add_argument("--save-to", metavar="KATALOG",
                         help="Leveransmapp (t.ex. /mnt/wde2/Dropbox/.../21_UFO_klassificeringar); "
                              "rapporten hamnar i KATALOG/v2_<datum>/")
@@ -132,7 +151,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.status:
         return cmd_status(args.status)
     if args.resume:
-        return cmd_resume(args.resume, force=args.force)
+        return cmd_resume(args.resume, force=args.force, manual_draft=args.manual_draft,
+                          manual_claims=args.manual_claims)
     return cmd_run(args.protocol, niva=args.niva, save_to=args.save_to)
 
 
