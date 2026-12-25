@@ -79,6 +79,8 @@ Miljövariabler: `CLIO_DOCX_PROFILE` (standard `aiab`), `CLIO_RESEARCH_MAIL=0` (
   01_sources.md/.json   insamling
   02_draft_vN.md        utkast (alla versioner sparas)
   02_passages.json      fulltexturvalet för analytikern (cache)
+  02_shown_vN.json      läsomfånget per källa som analytikern såg i utkast N (intervall)
+  03_review_texts_vN.json  läsomfånget granskaren såg i granskningen av utkast N
   03_lint_vN.md/.json   rapportkontroll (report_lint)
   03_refcheck_vN.md/.json  deterministisk referenskontroll (S3a)
   03_review_vN.md/.json granskning (S3b), svaren i 03_review_response_*.txt
@@ -320,6 +322,24 @@ ingen promptcache (minuter mellan dem), så det som räknas är mängden text.
   "Credit balance is too low", även när de bara står i stderr) ger `paused_auth` (slutkod 3,
   kontrollpunkt som vid gränsen). Statusmailet säger att någon måste logga in på nytt eller
   fylla på krediten; `--resume` fortsätter sedan där körningen stannade.
+
+### Läsomfånget mellan analytiker och granskare (2026-12-25)
+009 v6 och 004 v5 gick till `needs_human` på MÅSTE som bara gällde läsomfånget: revisionen
+fick andra och kortare utdrag än granskaren, analytikern skrev "saknas i utdragen" och
+granskaren citerade samma avsnitt. Nu (`read_scope.py`):
+- Analytikerns och granskarens urval sparas som teckenintervall (`02_shown_vN.json`,
+  `03_review_texts_vN.json`; positioner i texten utan litteraturlista).
+- Revisionen får **unionen** av sitt eget urval och granskarens fönster för varje källa
+  som kraven nämner med [n] och varje källa som föregående rapport påstod saknade text.
+  Avsnitten märks "vald för: granskarens utdrag". Det kan ta revisionen över 400k-budgeten
+  med högst granskarens egen mängd.
+- Granskaren ser vid varje källa "Analytikern såg: hela texten / N av M tecken (tecken …)"
+  och ombeds ange teckenposition för krav om avsnitt analytikern inte såg; uppgifter om
+  läsomfång i rapporten blir BÖR.
+- Före revisionen flaggar Python deterministiskt meningar i föregående rapport som säger att
+  text saknas i utdragen eller anger "N av M tecken" för en källa granskaren sett. De blir
+  MÅSTE-krav först i kravlistan, med granskarens och revisionens läsomfång.
+- Analytikerns systemprompt förbjuder teckenantal och "saknas i utdragen" i rapporten.
 
 ### S1-connectorer (2026-12-25)
 - `connectors/arxiv.py`: arXiv API (Atom), alla ord måste finnas, högst ett anrop per 3 s,

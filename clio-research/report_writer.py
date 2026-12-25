@@ -46,6 +46,7 @@ import yaml
 sys.path.insert(0, str(Path(__file__).parent))
 
 import passage_selector as ps  # noqa: E402
+import read_scope as rsc  # noqa: E402
 import report_lint as rl  # noqa: E402
 import source_model as sm  # noqa: E402
 from claude_runner import (  # noqa: E402
@@ -356,6 +357,40 @@ def revision_focus(sources: list[dict], prev_report: str, prev_register: dict,
     return focus & known
 
 
+def with_reviewer_scope(run_dir: Path, sources: list[dict], selections: dict, focus: set[int],
+                        requirements: list[str], prev_report: str, previous: int) -> tuple[dict, list[str]]:
+    """Revisionen ser minst granskarens fönster för källorna i kraven och för källor som
+    föregående rapport påstod saknade text (union, inte ersättning). Påståenden om
+    läsomfånget i föregående rapport blir MÅSTE-krav först i listan. `focus` utökas."""
+    reviewer = rsc.latest_review(run_dir, previous)
+    if not reviewer:
+        return selections, requirements
+    sentences = rsc.scope_sentences(prev_report, reviewer)
+    targets = (_refs("\n".join(requirements)) | set(sentences)) & set(reviewer)
+    by_n = {s["n"]: s for s in sources}
+    selections = dict(selections)
+    widened = []
+    for n in sorted(targets):
+        src = by_n.get(n)
+        if src is None:
+            continue
+        try:
+            text = ps.read_body(run_dir, src)
+        except OSError:
+            text = ""
+        merged = rsc.merge_windows(n, text, selections.get(n), reviewer[n].get("windows") or [])
+        if merged is not None:
+            if selections.get(n) is None or merged.shown_chars > selections[n].shown_chars:
+                widened.append(n)
+            selections[n] = merged
+            focus.add(n)
+    conflicts = rsc.scope_conflicts(prev_report, reviewer, selections)
+    if widened or conflicts:
+        log.info("[S2] revision v%d: granskarens utdrag tillagda för %s; %d krav om läsomfånget",
+                 previous + 1, widened, len(conflicts))
+    return selections, conflicts + list(requirements)
+
+
 def build_revision_prompt(base_user: str, previous: int, requirements: list[str],
                           previous_report: str, previous_register: dict, prompts: dict) -> str:
     task = prompts["revision_task"].format(
@@ -627,7 +662,9 @@ def analyse(run_dir: Path, protocol: dict, runner: Callable = run_claude, versio
     model = MODEL_BY_LEVEL[view["level"]]
     result = _saved_response(run_dir, version, model)
     if result is None:
-        system, user = build_prompts(view, sources, prompts, select_texts(run_dir, view, sources, embed_fn))
+        selections = select_texts(run_dir, view, sources, embed_fn)
+        rsc.save_shown(run_dir, rsc.SHOWN_FILE, version, selections)
+        system, user = build_prompts(view, sources, prompts, selections)
         result = runner(ROLE, user, model, run_dir, system_prompt=system)
     return _write_draft(run_dir, version, view, result, sources, filtered, model, prompts, today)
 
@@ -652,6 +689,9 @@ def revise(run_dir: Path, protocol: dict, requirements: list[str], previous: int
     focus = revision_focus(sources, prev_report, prev_register, requirements, run_dir)
     selections = select_texts(run_dir, view, [s for s in sources if s["n"] in focus], embed_fn,
                               budget=REVISION_TEXT_BUDGET, cache_name=REVISION_CACHE)
+    selections, requirements = with_reviewer_scope(run_dir, sources, selections, focus, requirements,
+                                                   prev_report, previous)
+    rsc.save_shown(run_dir, rsc.SHOWN_FILE, previous + 1, selections)
     system, user = build_prompts(view, sources, prompts, selections, focus=focus)
     user = build_revision_prompt(user, previous, requirements, prev_report, prev_register, prompts)
     result = _saved_response(run_dir, previous + 1, model)

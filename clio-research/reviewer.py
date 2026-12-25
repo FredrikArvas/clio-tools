@@ -38,6 +38,7 @@ import yaml
 sys.path.insert(0, str(Path(__file__).parent))
 
 import passage_selector as ps  # noqa: E402
+import read_scope as rsc  # noqa: E402
 import report_lint as rl  # noqa: E402
 import report_writer as rw  # noqa: E402
 import source_model as sm  # noqa: E402
@@ -218,8 +219,22 @@ def select_review_texts(run_dir: Path, sources: list[dict], numbers: list[int], 
     return out
 
 
-def source_text_section(sources: list[dict], numbers: list[int], selections: dict, new_numbers: set[int]) -> str:
+def analyst_scope_line(scope: dict | None) -> str | None:
+    """Vad analytikern såg av källan när utkastet skrevs (02_shown_v<k>.json)."""
+    if not scope:
+        return None
+    if scope.get("mode") == ps.MODE_FULL:
+        return "Analytikern såg: hela texten."
+    windows = ", ".join(f"{s}–{e}" for s, e in (scope.get("windows") or [])[:40])
+    return (f"Analytikern såg: {scope.get('shown')} av {scope.get('total')} tecken (tecken {windows}). "
+            "Bygger ett krav på ett avsnitt utanför dessa, ange teckenpositionen; revisionen får "
+            "då se samma avsnitt.")
+
+
+def source_text_section(sources: list[dict], numbers: list[int], selections: dict, new_numbers: set[int],
+                        analyst_scope: dict | None = None) -> str:
     by_n = {s["n"]: s for s in sources}
+    analyst_scope = analyst_scope or {}
     blocks = []
     for n in numbers:
         src = by_n.get(n)
@@ -228,6 +243,10 @@ def source_text_section(sources: list[dict], numbers: list[int], selections: dic
         head = (f"### [{n}] {src.get('title')} ({src.get('year') or 'u.å.'}). Läsnivå: {src.get('read_level')}."
                 + (" NY ur motbevisvarvet – fanns inte när utkastet skrevs." if n in new_numbers else ""))
         parts = [head]
+        if analyst_scope and selections.get(n) is not None:
+            line = analyst_scope_line(analyst_scope.get(n)) if n in analyst_scope else \
+                "Analytikern såg: ingen text ur källan (bara metadata och sammanfattning)."
+            parts.append(line)
         if src.get("abstract"):
             parts += ["Sammanfattning:", src["abstract"].strip()]
         sel = selections.get(n)
@@ -305,8 +324,10 @@ def review(run_dir: Path, protocol: dict, version: int, round_no: int, max_round
     numbers = sorted(set(cited) | new_numbers)
     question = (protocol.get("question") or {}).get("natural_language") or ""
     selections = select_review_texts(run_dir, sources, numbers, claims, question, embed_fn=embed_fn)
+    rsc.save_shown(run_dir, rsc.REVIEW_FILE, version, selections)
+    analyst_scope = rsc.load_shown(run_dir, rsc.SHOWN_FILE, version)
     system, user = build_prompt(protocol, level, draft_md, claims, lint_should, refcheck_md, filtered,
-                                source_text_section(sources, numbers, selections, new_numbers),
+                                source_text_section(sources, numbers, selections, new_numbers, analyst_scope),
                                 round_no, max_rounds, counter_md, prompts)
 
     out = Review(version, "error")

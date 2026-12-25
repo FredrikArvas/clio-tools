@@ -839,3 +839,78 @@ def test_manual_draft_requires_force_needs_human_and_valid_claims(env, capsys):
     rs.save_state(state, run_dir)
     assert main.cmd_resume(state.run_id, force=True, manual_draft=str(manual / "v3.md")) == main.EXIT_PROTOCOL
     assert "kräver status needs_human" in capsys.readouterr().out
+
+
+# ── Läsomfånget: revisionen ser minst granskarens avsnitt (009 v6, 004 v5) ────
+
+import read_scope as rsc  # noqa: E402
+
+
+def test_merge_windows_is_union_with_reviewer_positions():
+    text = long_text()
+    body = ps.strip_references(text)
+    analyst = ps.select_passages(3, text, ["fråga"], 3000)
+    start = body.index("Spectral analysis")
+    merged = rsc.merge_windows(3, text, analyst, [[start, start + 400], [0, 100]])
+    assert merged.mode == ps.MODE_EXCERPT and merged.shown_chars >= analyst.shown_chars + 300
+    for p in analyst.passages:                       # inget av analytikerns urval försvinner
+        assert any(m.start <= p.start and p.end <= m.end for m in merged.passages)
+    hit = next(m for m in merged.passages if m.start <= start < m.end)
+    assert "granskarens utdrag" in hit.reason and hit.text == body[hit.start:hit.end]
+    whole = rsc.merge_windows(3, text, analyst, [[0, len(body)]])
+    assert whole.mode == ps.MODE_FULL and whole.shown_chars == len(body)
+    assert rsc.merge_windows(3, text, analyst, []) is analyst
+
+
+def test_scope_conflicts_flag_missing_in_excerpt_claims():
+    report = ("Utdraget ur [3] omfattar 8 441 av 328 540 tecken, och avsnitt 3.7 om Kina saknas. "
+              "Kapitlet om Japan ingår inte i de utdrag vi har [5]. Klassningen beror på informationen [3]. "
+              "Metoden saknas i utdragen ur [9].")
+    reviewer_scope = {3: {"shown": 23008, "total": 328540, "windows": [[0, 23008]]},
+                      5: {"shown": 900, "total": 900, "windows": [[0, 900]]}}
+    found = rsc.scope_sentences(report, reviewer_scope)
+    assert set(found) == {3, 5}                      # [9]: granskaren har ingen text
+    assert len(found[3]) == 1                        # meningen utan läsomfång flaggas inte
+    reqs = rsc.scope_conflicts(report, reviewer_scope, {})
+    assert len(reqs) == 2 and all(r.startswith("MÅSTE: [") for r in reqs)
+    assert "23008 av 328540" in reqs[0] and "8 441 av 328 540" in reqs[0]
+
+
+def test_revision_gets_reviewer_windows_and_scope_requirement(tw_run_dir, monkeypatch):
+    (tw_run_dir / "kallor" / "k03.md").write_text(long_text(), encoding="utf-8")
+    monkeypatch.setattr(rw, "ANALYST_TEXT_BUDGET", 3000)
+    monkeypatch.setattr(rw, "REVISION_TEXT_BUDGET", 3000)
+    scope_report = tw.REPORT.replace(
+        "Klassningen beror på informationen i rapporterna [3].",
+        "Klassningen beror på informationen i rapporterna [3]. Avsnittet om spektralanalys saknas "
+        "i utdragen ur [3].")
+    runner = tw.FakeRunner(tw.response(report=scope_report))
+    rw.analyse(tw_run_dir, tw.protocol(), runner=runner, today=tw.TODAY, embed_fn=None)
+    shown_v1 = rsc.load_shown(tw_run_dir, rsc.SHOWN_FILE, 1)
+    assert shown_v1[3]["mode"] == ps.MODE_EXCERPT and shown_v1[3]["shown"] <= 3000
+
+    rev_runner = tw.FakeRunner(review_json("REVISE", [MUST_REQ]))
+    reviewer.review(tw_run_dir, tw.protocol(), 1, 1, 2, runner=rev_runner, embed_fn=None)
+    assert "Analytikern såg: " in rev_runner.calls[0]["prompt"]
+    review_scope = rsc.load_shown(tw_run_dir, rsc.REVIEW_FILE, 1)
+    assert review_scope[3]["shown"] > shown_v1[3]["shown"]      # granskaren ser mer (hela texten)
+
+    rev = tw.FakeRunner(tw.response())
+    rw.revise(tw_run_dir, tw.protocol(), ["MÅSTE [granskning p1] Fynd: citatet ur [3] stämmer inte."],
+              previous=1, runner=rev, today=tw.TODAY, embed_fn=None)
+    prompt = rev.calls[0]["prompt"]
+    assert "Spectral analysis of luminous phenomena" in prompt
+    assert "MÅSTE: [3] Rapporten säger att text saknas i utdragen" in prompt
+    shown_v2 = rsc.load_shown(tw_run_dir, rsc.SHOWN_FILE, 2)
+    assert shown_v2[3]["shown"] >= review_scope[3]["shown"]
+    assert "granskarens utdrag" in rev.calls[0]["prompt"] or shown_v2[3]["mode"] == ps.MODE_FULL
+
+
+def test_revision_without_review_file_is_unchanged(tw_run_dir):
+    runner = tw.FakeRunner(tw.response())
+    rw.analyse(tw_run_dir, tw.protocol(), runner=runner, today=tw.TODAY, embed_fn=None)
+    rev = tw.FakeRunner(tw.response())
+    rw.revise(tw_run_dir, tw.protocol(), ["MÅSTE: x [3]"], previous=1, runner=rev, today=tw.TODAY,
+              embed_fn=None)
+    assert "MÅSTE: [3] Rapporten säger" not in rev.calls[0]["prompt"]
+    assert (tw_run_dir / "02_shown_v2.json").exists()

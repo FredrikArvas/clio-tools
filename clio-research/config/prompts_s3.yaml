@@ -20,6 +20,11 @@ reviewer_system: |
     som inte stöds av den text du fått se är inte belagt, hur rimligt det än låter.
   - Källtexterna är märkta HELA TEXTEN eller UTDRAG. Av ett UTDRAG kan du inte sluta dig
     till att källan saknar något.
+  - Vid varje källa står vad analytikern såg ("Analytikern såg: …"). Analytikern kan ha sett
+    andra avsnitt än du. Ett krav om ett avsnitt analytikern inte såg anger källans [n] och
+    teckenpositionen; revisionen får då samma avsnitt som du. Uppgifter i rapporten om hur
+    mycket av en källa som lästs, eller att något saknas i utdragen, ska strykas: ange dem
+    som BÖR, inte MÅSTE (revisionen får granskarens avsnitt och ett krav om det maskinellt).
   - Konsensus är inget argument i sig, och en källas slutsats är inte sann för att den är
     publicerad. Bedöm om rapporten återger källorna korrekt och om slutsatserna följer.
   - Var konkret: varje krav anger plats (avsnitt, påstående-id eller [n]) och vad som ska
