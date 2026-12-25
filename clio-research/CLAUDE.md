@@ -313,6 +313,14 @@ ingen promptcache (minuter mellan dem), så det som räknas är mängden text.
   kontrollpunkt som vid gränsen). Statusmailet säger att någon måste logga in på nytt eller
   fylla på krediten; `--resume` fortsätter sedan där körningen stannade.
 
+### S1-connectorer (2026-12-25)
+- `connectors/arxiv.py`: arXiv API (Atom), alla ord måste finnas, högst ett anrop per 3 s,
+  DOI 10.48550/arxiv.<id> om arXiv inte anger förlagets. "arXiv" i Del 2 blir nu en
+  indexsökning, inte ett webbmål. Akronymen UAP ger träffar om "universal adversarial
+  perturbations"; grovsållningen och insamlaren sorterar bort dem.
+- `connectors/core_api.py`: tomma `sourceFulltextUrls`/`journals` fällde hela sökningen
+  ("list index out of range"); nu tolereras de, och en trasig post hoppas över.
+
 ### S4 `delivery.py` och `notify.py`
 - `final.md`, `final.docx` via `node clio-docx/md2docx.js … --profile $CLIO_DOCX_PROFILE`
   (standard `aiab`; spår B:s `research` när den finns), kopia till `save_to/v2_<datum>/`

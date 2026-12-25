@@ -53,6 +53,7 @@ CONNECTOR_NAMES = {
     "cyberleninka": "cyberleninka",
     "j-stage": "jstage",
     "jstage": "jstage",
+    "arxiv": "arxiv",
 }
 DEFAULT_INDEXES = ("openalex", "crossref", "core")
 

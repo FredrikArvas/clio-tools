@@ -11,7 +11,7 @@ logger = logging.getLogger(__name__)
 
 sys.path.insert(0, str(Path(__file__).parent))
 
-from connectors import openalex, semantic_scholar, core_api, crossref, cyberleninka, jstage
+from connectors import arxiv, openalex, semantic_scholar, core_api, crossref, cyberleninka, jstage
 
 CONNECTOR_MAP: dict[str, Callable] = {
     "openalex": openalex.search,
@@ -20,6 +20,7 @@ CONNECTOR_MAP: dict[str, Callable] = {
     "crossref": crossref.search,
     "cyberleninka": cyberleninka.search,
     "jstage": jstage.search,
+    "arxiv": arxiv.search,
 }
 
 REGION_FOR_DB: dict[str, str] = {

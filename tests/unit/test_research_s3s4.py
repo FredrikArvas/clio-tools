@@ -734,3 +734,44 @@ def test_revision_focus_and_prompt():
     block = rw.source_block(sources[1], None, text=False)
     assert rw.NOT_IN_REVISION in block and "<<<TEXT" not in block
     assert rw._refs("[12, 14] och [3-5] men inte [1–99]") == {12, 14, 3, 4, 5}
+
+
+# ── S1-connectorer: arXiv och CORE ────────────────────────────────────────────
+
+ARXIV_FEED = """<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom" xmlns:arxiv="http://arxiv.org/schemas/atom">
+ <entry>
+  <id>http://arxiv.org/abs/2502.06794v2</id>
+  <published>2025-02-10T00:00:00Z</published>
+  <title>A Review of Government
+   UAP Programs</title>
+  <summary>We review programs.</summary>
+  <author><name>A. Author</name></author>
+  <link title="pdf" href="http://arxiv.org/pdf/2502.06794v2" rel="related"/>
+ </entry>
+</feed>"""
+
+
+def test_arxiv_connector_parses_feed_and_is_registered():
+    from connectors import arxiv
+    import search_runner
+    import protocol_parser
+    hits = arxiv.search("UAP", 5, get=lambda url, params: ARXIV_FEED)
+    assert len(hits) == 1
+    h = hits[0]
+    assert h["title"] == "A Review of Government UAP Programs" and h["year"] == 2025
+    assert h["doi"] == "10.48550/arxiv.2502.06794" and h["url"] == "https://arxiv.org/abs/2502.06794"
+    assert h["authors"] == ["A. Author"] and h["source_type"] == "preprint"
+    assert search_runner.CONNECTOR_MAP["arxiv"] is arxiv.search
+    assert protocol_parser._connector("arXiv") == "arxiv"
+    assert arxiv.search("x", get=lambda url, params: (_ for _ in ()).throw(OSError("nät"))) == []
+    import source_model as sm
+    assert sm.from_raw_hit(h)["database"] == "arxiv"
+
+
+def test_core_normalize_tolerates_empty_lists():
+    from connectors import core_api
+    item = {"title": "T", "authors": None, "sourceFulltextUrls": [], "journals": [None, {"title": "J"}],
+            "yearPublished": "2020"}
+    out = core_api._normalize(item)
+    assert out["fulltext_url"] is None and out["journal"] == "J" and out["authors"] == []
