@@ -29,6 +29,7 @@ Odoo-modulen ligger separat: `C:\Users\fredr\git\clio-odoo-addons-passage\clio_l
 | `prepare_import.py` | Förbered importfil (normalisering, deduplicering) |
 | `build_library_excel.py` | Exportera bibliotek → Excel |
 | `taste_recommender.py` | Rekommendationsmotor — tillhör clio-reco (separat projekt) |
+| `goodreads_fetch.py` | Playwright: hämta familjens Goodreads-hyllor → CSV (se nedan) |
 | `setup_credentials.py` | Engångsskript: spara Notion-token i .env |
 | `check_deps.py` | Kontrollera beroenden |
 
@@ -41,6 +42,42 @@ Hemligheter i `.env` (git-ignorerad):
 NOTION_TOKEN=secret_...
 GOOGLE_BOOKS_API_KEY=...
 ```
+
+---
+
+## Goodreads-hämtning (`goodreads_fetch.py`)
+
+Goodreads saknar öppet API och CSV-export finns bara för det egna kontot. Scriptet läser
+andra användares "Mina böcker"-lista (`/review/list/<id>`) i en inloggad Playwright-session.
+
+Engångsinstallation:
+```powershell
+pip install playwright   # använder installerade Google Chrome (inget extra webbläsarpaket)
+python clio-library\goodreads_fetch.py --login   # logga in manuellt, tryck Enter
+```
+Sessionen sparas i `~\.clio\goodreads-profile` (lösenord hanteras aldrig av scriptet,
+profilen ligger utanför git).
+
+Körning:
+```powershell
+python clio-library\goodreads_fetch.py --list                    # visa profiler
+python clio-library\goodreads_fetch.py                           # alla, hylla "read"
+python clio-library\goodreads_fetch.py --only <nyckel> <nyckel> --shelf all
+python clio-library\goodreads_fetch.py --debug                   # spara HTML om en profil ger 0 böcker
+```
+- Profilerna ligger utanför git i `Dropbox/projekt/Clio-projekt/Clio-Reco/goodreads_profiles.json`
+  (annan fil: `--profiles`). En post per person:
+  `{"key": "...", "user_id": "...", "slug": "...", "relation": "..."}`.
+- Utdata: `clio-library/output/goodreads/goodreads_<nyckel>_<hylla>.csv` + `goodreads_alla_<hylla>.csv`
+  (`;`-separerad, UTF-8 med BOM för Excel). Flytta/kopiera till Dropbox-mappen vid behov (`--out`).
+- Kolumner: profil, goodreads_user_id, book_id, titel, forfattare, isbn, isbn13, betyg (1–5),
+  snittbetyg, sidor, utgivningsar, datum_last, datum_tillagd, hyllor, recension, url.
+- Man ser bara det en profil delar med dig: vänskap på Goodreads krävs för privata profiler.
+- Om en profil ger 0 böcker: kör `--debug`, kontrollera sparad HTML i `output/goodreads/debug/`.
+  Selektorerna (`tr.bookalike`, `td.field.*`) följer Goodreads klassiska tabellvy och kan
+  behöva justeras om Goodreads ändrar markup.
+- Webbläsaren körs synlig (headed) som standard: i dold läge ger Goodreads tom sida. Stäng Chrome-fönstret från `--login` innan hämtning (profilen kan bara användas av en process).
+- Respektera Goodreads villkor: endast egen/medgiven familjedata, låg takt, ingen massinsamling.
 
 ---
 
