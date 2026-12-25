@@ -46,8 +46,9 @@ STEPS = ("S1_collect", "S2_analyse", "S3a_refcheck", "S3b_review", "S4_deliver")
 
 STATUSES = (
     "inbox", "collecting", "analysing", "reviewing", "revising",
-    "ready_for_human", "delivered", "needs_human", "paused_limit",
+    "ready_for_human", "delivered", "needs_human", "paused_limit", "paused_auth",
 )
+PAUSED = ("paused_limit", "paused_auth")
 
 log = logging.getLogger(__name__)
 
@@ -124,10 +125,11 @@ def set_status(state: RunState, status: str, step: str | None = None, note: str 
     state.history.append({"at": _now(), "status": status, "step": state.current_step, "note": note})
 
 
-def mark_paused(state: RunState, message: str) -> None:
-    """Prenumerationsgräns nådd: kom ihåg steget så att nästa körning fortsätter där."""
+def mark_paused(state: RunState, message: str, status: str = "paused_limit") -> None:
+    """Prenumerationsgräns (paused_limit) eller kontofel (paused_auth): kom ihåg steget så att
+    nästa körning fortsätter där."""
     state.paused_step = state.current_step
-    set_status(state, "paused_limit", note=message)
+    set_status(state, status, note=message)
 
 
 def resume(state: RunState) -> str:

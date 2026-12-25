@@ -20,8 +20,8 @@ Statusmail (B12) vid start, ready_for_human och needs_human/paused_limit, via no
 Varje steg är en funktion som tar en RunContext och returnerar None (gå vidare till
 state.current_step) eller tillståndet när körningen stoppar (pausad, klar, behöver människa).
 
-Prenumerationsgräns (status "limit") → paused_limit. Alla modellanrop går via claude_runner.
-Slutkoder: 0 ready_for_human, 2 protokollfel, 3 paused_limit, 4 needs_human.
+Prenumerationsgräns (status "limit") → paused_limit; kontofel (inloggning, kredit) → paused_auth. Alla modellanrop går via claude_runner.
+Slutkoder: 0 ready_for_human, 2 protokollfel, 3 paused_limit/paused_auth, 4 needs_human.
 """
 
 from __future__ import annotations
@@ -32,6 +32,7 @@ from pathlib import Path
 from typing import Callable
 
 import run_state as rs
+from claude_runner import AUTH_PREFIX
 from contact import redact
 from run_control import log_line
 
@@ -118,16 +119,20 @@ class RunContext:
             self.log(f"statusmail misslyckades: {exc}")
 
     def stop(self, status: str, note: str) -> rs.RunState:
-        if status == "paused_limit":
-            rs.mark_paused(self.state, redact(note))
+        if status == "paused_limit" and AUTH_PREFIX in note:
+            status = "paused_auth"
+        if status in rs.PAUSED:
+            rs.mark_paused(self.state, redact(note), status)
         else:
             rs.set_status(self.state, status, note=redact(note))
         self.log(f"{self.state.current_step}: {status} – {note}")
         self.save()
-        if status in ("needs_human", "paused_limit"):
+        if status in ("needs_human",) + rs.PAUSED:
+            action = ("\n\nÅtgärd: logga in på nytt på servern (claude, /login) eller fyll på krediten; "
+                      "att vänta hjälper inte." if status == "paused_auth" else "")
             self.notify(f"{status}: {self.state.run_id}",
                         f"Körningen {self.state.run_id} har stannat med status {status} i steg "
-                        f"{self.state.current_step}.\n\nFråga: {self.question}\n\nSkäl: {note}\n\n"
+                        f"{self.state.current_step}.\n\nFråga: {self.question}\n\nSkäl: {note}{action}\n\n"
                         f"Körkatalog: {self.run_dir}\nÅteruppta: python3 clio-research/main.py --resume "
                         f"{self.state.run_id}" + (" --force" if status == "needs_human" else "") + "\n")
         return self.state
@@ -369,4 +374,5 @@ def run_pipeline(state: rs.RunState, run_dir: Path, protocol: dict, steps: Steps
 
 
 def exit_code(state: rs.RunState) -> int:
-    return {"ready_for_human": EXIT_OK, "delivered": EXIT_OK, "paused_limit": EXIT_PAUSED}.get(state.status, EXIT_HUMAN)
+    return {"ready_for_human": EXIT_OK, "delivered": EXIT_OK, "paused_limit": EXIT_PAUSED,
+            "paused_auth": EXIT_PAUSED}.get(state.status, EXIT_HUMAN)

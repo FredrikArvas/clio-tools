@@ -69,7 +69,7 @@ def open_run(run_id: str, base: Path | None = None) -> tuple[rs.RunState, Path, 
 
 def prepare_resume(state: rs.RunState, run_dir: Path, force: bool = False) -> bool:
     """Gör tillståndet redo att köras vidare. False om det inte finns något att göra."""
-    if state.status == "paused_limit":
+    if state.status in rs.PAUSED:
         state.current_step = rs.resume(state)
         log_line(run_dir, f"återupptas från {state.current_step}")
         return True

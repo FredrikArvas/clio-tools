@@ -62,6 +62,16 @@ LIMIT_PATTERN = re.compile(
     re.IGNORECASE,
 )
 
+# Konto- och inloggningsfel: ingen idé att vänta, en människa måste logga in igen eller fylla på
+# krediten. Flödet pausar som vid gränsträff (kontrollpunkt, --resume), men med status paused_auth.
+AUTH_PATTERN = re.compile(
+    r"login reached its time limit|cannot be renewed|credit balance is too low|invalid api key"
+    r"|not logged in|please run /login|oauth token (?:has )?expired|authentication_error"
+    r"|token has expired|401 unauthorized",
+    re.IGNORECASE,
+)
+AUTH_PREFIX = "kontofel (inloggning eller kredit): "
+
 STATUS_OK    = "ok"
 STATUS_LIMIT = "limit"
 STATUS_ERROR = "error"
@@ -127,14 +137,22 @@ def build_command(role: str, model: str, system_prompt: str | None = None,
     return command
 
 
-def parse_output(stdout: str, returncode: int, model: str = "") -> ClaudeResult:
+def classify_failure(text: str) -> tuple[str, str]:
+    """(status, meddelandeprefix) för ett misslyckat anrop. Kontofel räknas som gräns (paus),
+    märkta med AUTH_PREFIX så att flödet kan sätta paused_auth."""
+    if AUTH_PATTERN.search(text or ""):
+        return STATUS_LIMIT, AUTH_PREFIX
+    return (STATUS_LIMIT if LIMIT_PATTERN.search(text or "") else STATUS_ERROR), ""
+
+
+def parse_output(stdout: str, returncode: int, model: str = "", stderr: str = "") -> ClaudeResult:
     """Tolka JSON-svaret från `claude -p --output-format json`."""
     try:
         data = json.loads(stdout)
     except (json.JSONDecodeError, TypeError):
-        snippet = (stdout or "").strip()[:300]
-        status = STATUS_LIMIT if LIMIT_PATTERN.search(snippet) else STATUS_ERROR
-        return ClaudeResult(status, message=f"Ej JSON (exit {returncode}): {snippet}", model=model)
+        snippet = ((stdout or "").strip() or (stderr or "").strip())[:300]
+        status, prefix = classify_failure(f"{snippet}\n{(stderr or '')[:2000]}")
+        return ClaudeResult(status, message=f"{prefix}Ej JSON (exit {returncode}): {snippet}", model=model)
 
     text = data.get("result") or ""
     result = ClaudeResult(
@@ -146,8 +164,8 @@ def parse_output(stdout: str, returncode: int, model: str = "") -> ClaudeResult:
         cost_usd=float(data.get("total_cost_usd") or 0.0),
     )
     if data.get("is_error") or returncode != 0:
-        result.status = STATUS_LIMIT if LIMIT_PATTERN.search(text) else STATUS_ERROR
-        result.message = f"{data.get('subtype', 'error')}: {text[:300]}"
+        result.status, prefix = classify_failure(f"{text}\n{(stderr or '')[:2000]}")
+        result.message = f"{prefix}{data.get('subtype', 'error')}: {text[:300]}"
     return result
 
 
@@ -178,7 +196,7 @@ def run_claude(role: str, prompt: str, model: str, workdir: Path,
         log.error("Hittar inte %s i PATH", CLAUDE_BINARY)
         return ClaudeResult(STATUS_ERROR, message=f"{CLAUDE_BINARY} saknas i PATH", model=model)
 
-    result = parse_output(completed.stdout, completed.returncode, model)
+    result = parse_output(completed.stdout, completed.returncode, model, getattr(completed, "stderr", "") or "")
     if not result.is_ok:
         log.warning("claude -p %s: %s", result.status, result.message)
     return result

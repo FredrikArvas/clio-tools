@@ -11,7 +11,7 @@ Flödet ligger i pipeline.py, start och återupptag i run_control.py, tillstånd
 run_state.py (~/clio-research-runs/<run_id>/, utanför repot; CLIO_RESEARCH_RUNS_DIR).
 Det äldre åttafasflödet (R1.x) ligger i legacy/legacy_main.py.
 
-Slutkoder: 0 ready_for_human, 2 protokollfel, 3 paused_limit, 4 needs_human.
+Slutkoder: 0 ready_for_human, 2 protokollfel, 3 paused_limit/paused_auth, 4 needs_human.
 """
 
 from __future__ import annotations

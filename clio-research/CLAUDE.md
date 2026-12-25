@@ -30,7 +30,7 @@ main.py (orkestrerare, state i ~/clio-research-runs/<run_id>/state.json)
 ```
 
 **Statuser:** `inbox → collecting → analysing → reviewing → revising → ready_for_human → delivered`
-(samt `needs_human`, `paused_limit`)
+(samt `needs_human`, `paused_limit`, `paused_auth`)
 
 ---
 
@@ -308,6 +308,10 @@ ingen promptcache (minuter mellan dem), så det som räknas är mängden text.
   tidskrifter och domäner som protokollets webbmål pekar ut (`priority_venues`), högst
   likhet först – Cockrell ligger i Journal of Scientific Exploration.
 - Gränsträffar som "You've hit your 5-hour limit · resets 8:30pm" ger `paused_limit`.
+- Konto- och inloggningsfel ("this login reached its time limit and cannot be renewed",
+  "Credit balance is too low", även när de bara står i stderr) ger `paused_auth` (slutkod 3,
+  kontrollpunkt som vid gränsen). Statusmailet säger att någon måste logga in på nytt eller
+  fylla på krediten; `--resume` fortsätter sedan där körningen stannade.
 
 ### S4 `delivery.py` och `notify.py`
 - `final.md`, `final.docx` via `node clio-docx/md2docx.js … --profile $CLIO_DOCX_PROFILE`

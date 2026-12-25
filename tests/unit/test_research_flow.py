@@ -45,6 +45,11 @@ class Runner:
         text = self.texts.pop(0)
         if text == "LIMIT":
             return ClaudeResult("limit", message="You've hit your usage limit", model=model)
+        if text == "CREDIT":                    # som claude_runner klassar "Credit balance is too low"
+            from claude_runner import parse_output
+            import json as _json
+            return parse_output(_json.dumps({"is_error": True, "subtype": "success",
+                                             "result": "Credit balance is too low"}), 1, model)
         return ClaudeResult("ok", text=text, model=model,
                             usage={"input_tokens": 5000, "output_tokens": 3000}, cost_usd=0.5)
 
@@ -238,3 +243,20 @@ def test_cli_legacy_flag_is_removed(env):
     with pytest.raises(SystemExit) as exc:
         main.main(["--legacy", "--protocol", "clio-research-021"])
     assert exc.value.code == 2
+
+
+def test_credit_error_pauses_as_paused_auth_and_resumes(env):
+    state, run_dir, protocol = new_run(env)
+    mails = []
+    st = steps(Runner("CREDIT"))
+    st.notify = lambda subject, body, attachments=None: mails.append((subject, body)) or True
+    state = main.run_pipeline(state, run_dir, protocol, st)
+    assert state.status == "paused_auth" and state.paused_step == "S2_analyse"
+    assert main.exit_code(state) == 3
+    assert any(s.startswith("paused_auth") and "logga in" in b for s, b in mails)
+    assert "paused_auth" in log_text(run_dir)
+
+    state, run_dir, protocol = main.open_run(state.run_id, env["runs"])
+    assert main.prepare_resume(state, run_dir) and state.current_step == "S2_analyse"
+    state = main.run_pipeline(state, run_dir, protocol, steps(Runner(GOOD), Collect()))
+    assert state.status == "ready_for_human"

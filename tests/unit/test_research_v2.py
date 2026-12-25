@@ -204,3 +204,14 @@ def test_limit_pattern_5_hour_limit():
     assert cr.LIMIT_PATTERN.search("success: You've hit your 5-hour limit · resets 8:30pm (Europe/Stockholm)")
     assert cr.LIMIT_PATTERN.search("You've hit your weekly limit")
     assert not cr.LIMIT_PATTERN.search("Rapporten diskuterar gränsvärden för 5 kategorier")
+
+
+def test_auth_and_credit_errors_are_limit_with_auth_prefix():
+    r = cr.parse_output(_json(is_error=True, result="Credit balance is too low"), 1)
+    assert r.status == cr.STATUS_LIMIT and r.message.startswith(cr.AUTH_PREFIX)
+    r = cr.parse_output("", 1, stderr="Error: this login reached its time limit and cannot be renewed. Run /login")
+    assert r.status == cr.STATUS_LIMIT and r.message.startswith(cr.AUTH_PREFIX)
+    r = cr.parse_output(_json(is_error=True, result="You've hit your 5-hour limit · resets 8:30pm"), 1)
+    assert r.status == cr.STATUS_LIMIT and cr.AUTH_PREFIX not in r.message
+    r = cr.parse_output("", 1, stderr="Segmentation fault")
+    assert r.status == cr.STATUS_ERROR
