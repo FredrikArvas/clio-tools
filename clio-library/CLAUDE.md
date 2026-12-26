@@ -71,7 +71,9 @@ python clio-library\goodreads_fetch.py --debug                   # spara HTML om
 - Utdata: `clio-library/output/goodreads/goodreads_<nyckel>_<hylla>.csv` + `goodreads_alla_<hylla>.csv`
   (`;`-separerad, UTF-8 med BOM för Excel). Flytta/kopiera till Dropbox-mappen vid behov (`--out`).
 - Kolumner: profil, goodreads_user_id, book_id, titel, forfattare, isbn, isbn13, betyg (1–5),
-  snittbetyg, sidor, utgivningsar, datum_last, datum_tillagd, hyllor, recension, url.
+  snittbetyg, sidor, utgivningsar, datum_last, datum_tillagd, status, hyllor, recension, url.
+- `--shelf all` hämtar en hylla i taget (listraderna visar inte hylla): `status` = Goodreads exklusiva
+  hylla (read, to-read, currently-reading, egna som did-not-finish), `hyllor` = status + egna taggar.
 - Man ser bara det en profil delar med dig: vänskap på Goodreads krävs för privata profiler.
 - Om en profil ger 0 böcker: kör `--debug`, kontrollera sparad HTML i `output/goodreads/debug/`.
   Selektorerna (`tr.bookalike`, `td.field.*`) följer Goodreads klassiska tabellvy och kan

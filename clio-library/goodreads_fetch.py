@@ -5,6 +5,11 @@ egna kontot. För andra användare (familj/vänner) läses därför deras
 "Mina böcker"-lista (/review/list/<id>) i en inloggad webbläsarsession.
 Sessionen sparas i en persistent profil, så inloggning görs bara en gång.
 
+Raderna på någon annans lista visar inte vilken hylla boken står på. Med
+``--shelf all`` hämtas därför en hylla i taget: kolumnen ``status`` får
+Goodreads exklusiva hylla (read, to-read, currently-reading …) och ``hyllor``
+får status plus profilens egna taggar.
+
 Användning (se även README-sektionen "Goodreads-hämtning"):
     python goodreads_fetch.py --login              # engång: logga in manuellt
     python goodreads_fetch.py                      # alla profiler, shelf "read"
@@ -21,6 +26,7 @@ import re
 import sys
 from dataclasses import dataclass
 from pathlib import Path
+from urllib.parse import quote
 
 from playwright.sync_api import Page, sync_playwright
 from playwright.sync_api import TimeoutError as PlaywrightTimeout
@@ -51,8 +57,10 @@ RATING_BY_TITLE = {
 CSV_FIELDS = [
     "profil", "goodreads_user_id", "book_id", "titel", "forfattare", "isbn",
     "isbn13", "betyg", "snittbetyg", "sidor", "utgivningsar", "datum_last",
-    "datum_tillagd", "hyllor", "recension", "url",
+    "datum_tillagd", "status", "hyllor", "recension", "url",
 ]
+# Goodreads inbyggda exklusiva hyllor, för körning mot en enskild hylla.
+STANDARD_STATUS_SHELVES = ("read", "to-read", "currently-reading")
 
 
 @dataclass(frozen=True)
@@ -92,7 +100,6 @@ EXTRACT_ROWS_JS = """
   const titleLink = tr.querySelector('td.field.title a');
   const stars = tr.querySelector('td.field.rating .readOnlyStars[title]');
   const dateRead = tr.querySelector('td.field.date_read .date_read_value');
-  const shelfLinks = [...tr.querySelectorAll('td.field.shelves a.shelfLink')].map(a => a.innerText.trim());
   return {
     href: titleLink ? titleLink.getAttribute('href') : '',
     title: titleLink ? (titleLink.getAttribute('title') || titleLink.innerText).trim() : '',
@@ -105,10 +112,18 @@ EXTRACT_ROWS_JS = """
     year: val('date_pub').includes('unknown') ? val('date_pub_edition') : val('date_pub'),
     date_read: dateRead ? dateRead.innerText.trim() : '',
     date_added: val('date_added'),
-    shelves: shelfLinks.join(', '),
     review: val('review'),
   };
 })
+"""
+
+# Körs i webbläsaren: profilens hyllor ur sidomenyn. Exklusiva hyllor (status)
+# länkas med ?shelf=, egna taggar med ?tag=.
+EXTRACT_SHELVES_JS = """
+() => [...document.querySelectorAll('#paginatedShelfList .userShelf a')].map(a => {
+  const params = new URL(a.href).searchParams;
+  return {name: params.get('shelf') || params.get('tag') || '', is_status: params.has('shelf')};
+}).filter(s => s.name && s.name !== '#ALL#')
 """
 
 
@@ -142,7 +157,8 @@ def _row_to_record(profile: Profile, row: dict) -> dict:
         "utgivningsar": (re.search(r"\d{4}", row.get("year", "")) or [""])[0],
         "datum_last": row.get("date_read", ""),
         "datum_tillagd": row.get("date_added", ""),
-        "hyllor": row.get("shelves", ""),
+        "status": "",
+        "hyllor": "",
         "recension": row.get("review", ""),
         "url": f"{BASE_URL}{href}" if href.startswith("/") else href,
     }
@@ -164,19 +180,26 @@ def _goto_with_retry(page: Page, url: str, attempts: int = 3) -> None:
                 raise
 
 
-def fetch_profile(page: Page, profile: Profile, shelf: str, debug_dir: Path | None) -> list[dict]:
-    """Hämta alla böcker på en hylla för en profil. Kastar RuntimeError vid inloggningsvägg."""
-    shelf_param = "%23ALL%23" if shelf == "all" else shelf
+def _list_url(profile: Profile, shelf: str, page_number: int) -> str:
+    return (
+        f"{BASE_URL}/review/list/{profile.user_id}"
+        f"?shelf={quote(shelf)}&per_page={PER_PAGE}&page={page_number}&view=table"
+        f"&sort=date_added&order=d"
+    )
+
+
+def _open_list(page: Page, url: str) -> None:
+    """Öppna en listsida. Kastar RuntimeError vid inloggningsvägg."""
+    _goto_with_retry(page, url)
+    if _is_login_wall(page):
+        raise RuntimeError("Inte inloggad — kör med --login först.")
+
+
+def fetch_shelf(page: Page, profile: Profile, shelf: str, debug_dir: Path | None) -> list[dict]:
+    """Hämta alla böcker på en hylla för en profil."""
     records: list[dict] = []
     for page_number in range(1, MAX_PAGES + 1):
-        url = (
-            f"{BASE_URL}/review/list/{profile.user_id}"
-            f"?shelf={shelf_param}&per_page={PER_PAGE}&page={page_number}&view=table"
-            f"&sort=date_added&order=d"
-        )
-        _goto_with_retry(page, url)
-        if _is_login_wall(page):
-            raise RuntimeError("Inte inloggad — kör med --login först.")
+        _open_list(page, _list_url(profile, shelf, page_number))
         try:
             page.wait_for_selector("tr.bookalike, #noReviews, .gr-blankState", timeout=PAGE_TIMEOUT_MS)
         except PlaywrightTimeout:
@@ -194,6 +217,40 @@ def fetch_profile(page: Page, profile: Profile, shelf: str, debug_dir: Path | No
         if len(rows) < PER_PAGE:
             break
     return records
+
+
+def merge_shelves(shelves: list[tuple[str, bool, list[dict]]]) -> list[dict]:
+    """Slå ihop (hyllnamn, är_status, rader) till en rad per bok med status och hyllor."""
+    books: dict[str, dict] = {}
+    for name, is_status, records in shelves:
+        for record in records:
+            book = books.setdefault(record["book_id"] or record["url"], dict(record))
+            if is_status:
+                book["status"] = name
+            names = [part for part in book["hyllor"].split(", ") if part]
+            if name not in names:
+                # Status först, taggarna efter.
+                names.insert(0, name) if is_status else names.append(name)
+            book["hyllor"] = ", ".join(names)
+    return list(books.values())
+
+
+def fetch_profile(page: Page, profile: Profile, shelf: str, debug_dir: Path | None) -> list[dict]:
+    """Hämta en hylla, eller med ``all`` samtliga hyllor märkta med status och taggar."""
+    if shelf != "all":
+        is_status = shelf in STANDARD_STATUS_SHELVES
+        return merge_shelves([(shelf, is_status, fetch_shelf(page, profile, shelf, debug_dir))])
+    _open_list(page, _list_url(profile, "#ALL#", 1))
+    try:
+        page.wait_for_selector("#paginatedShelfList .userShelf a", timeout=PAGE_TIMEOUT_MS)
+    except PlaywrightTimeout:
+        logger.error("%s: hittade inga hyllor i sidomenyn", profile.key)
+        raise
+    found = page.evaluate(EXTRACT_SHELVES_JS)
+    return merge_shelves([
+        (entry["name"], entry["is_status"], fetch_shelf(page, profile, entry["name"], debug_dir))
+        for entry in found
+    ])
 
 
 def write_csv(path: Path, records: list[dict]) -> None:
