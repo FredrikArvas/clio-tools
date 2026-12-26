@@ -128,3 +128,6 @@ clio-vigil/*.db
 clio-vigil/research/*.json
 *.bak
 *.bak-*
+
+# clio-library Goodreads-hämtning (persondata)
+clio-library/output/
