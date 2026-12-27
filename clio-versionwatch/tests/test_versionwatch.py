@@ -589,11 +589,3 @@ def test_severity_without_assessment_is_derived_from_kind():
     assert rep.severity(reboot, {}) == "medel"
     assert rep.subject(TODAY, [plain, reboot], {}).startswith("🟡 MEDEL · ")
     assert rep.subject(TODAY, [plain], {}).startswith("🟢 LÅG · ")
-
-
-def test_todo_stamp_reads_date_line_or_falls_back(tmp_path):
-    import report as rep
-    f = tmp_path / "g.md"
-    f.write_text("# x\nSenast uppdaterad 2026-12-22, efter första omgången\n", encoding="utf-8")
-    assert rep.todo_stamp(str(f)) == "2026-12-22"
-    assert rep.todo_stamp(str(tmp_path / "saknas.md")) == ""

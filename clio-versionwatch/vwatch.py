@@ -16,6 +16,12 @@ Miljö (valfritt, i ~/19.0/clio-tools/.env):
     VWATCH_PING_URL     healthchecks.io-URL; pingas efter lyckad körning, /fail vid krasch
     VWATCH_MAIL_TO      mottagare (default fredrik@arvas.se)
     VWATCH_STATE        state-fil (default ~/logs/versionwatch_state.json)
+    VWATCH_LEDGER       göralistan (default data/goralista.json i denna katalog)
+
+Göralistan:
+    python vwatch.py --lista                      # visa den
+    python vwatch.py --notera ID "vad som gjorts"
+    python vwatch.py --stang ID "varför"          # stäng för hand
 """
 
 from __future__ import annotations
@@ -38,6 +44,7 @@ import assess as assess_mod  # noqa: E402
 import checker  # noqa: E402
 import dependabot  # noqa: E402
 import extras  # noqa: E402
+import ledger as ledger_mod  # noqa: E402
 import os_checks
 import mailer  # noqa: E402
 import probes  # noqa: E402
@@ -121,7 +128,7 @@ def collect(registry: dict, today: date, only: str | None = None,
             sysmap_check: Callable = sysmap.check_all,
             os_check: Callable = os_checks.check_os,
             state: dict | None = None, force: bool = False,
-            now: datetime | None = None) -> tuple[list[Finding], list[str]]:
+            now: datetime | None = None, pip_checked: set | None = None) -> tuple[list[Finding], list[str]]:
     findings: list[Finding] = []
     overview: list[str] = []
     cache: dict = {}
@@ -146,6 +153,8 @@ def collect(registry: dict, today: date, only: str | None = None,
                 overview.append(f"  {env['name']:<26}{'pip':<16}kontrollerad denna vecka")
                 continue
             found = pip_check(env["name"], env["python"], today)
+            if pip_checked is not None:
+                pip_checked.add(env["name"])
             findings.extend(found)
             if not found and state is not None:      # inget att rapportera: minns ändå att veckans kontroll är gjord
                 state_mod.mark_reported(state, [key], now or datetime.now())
@@ -200,6 +209,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--systemkarta", action="store_true",
                         help="skriv bara systemkartan (SYSTEMKARTA.md) och avvikelserna; inget mail, ingen state")
     parser.add_argument("--out", help="utfil för --systemkarta (default ~/logs/SYSTEMKARTA.md)")
+    parser.add_argument("--lista", action="store_true", help="visa göralistan")
+    parser.add_argument("--notera", nargs=2, metavar=("ID", "TEXT"), help="skriv en notering på en punkt")
+    parser.add_argument("--stang", nargs=2, metavar=("ID", "TEXT"), help="stäng en punkt för hand")
     parser.add_argument("-v", "--verbose", action="store_true")
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
@@ -230,6 +242,9 @@ def _run(args) -> int:
     today = now.date()
     state = state_mod.load()
 
+    if args.lista or args.notera or args.stang:
+        return _manual(args, today)
+
     if args.systemkarta:
         if args.out:
             os.environ["VWATCH_MAP_OUT"] = args.out
@@ -239,7 +254,9 @@ def _run(args) -> int:
             print(f"  • {finding.title}")
         return 0
 
-    findings, overview = collect(registry, today, only=args.only, state=state, force=args.force, now=now)
+    pip_checked: set[str] = set()
+    findings, overview = collect(registry, today, only=args.only, state=state, force=args.force, now=now,
+                                 pip_checked=pip_checked)
     due = select_due(findings, state, now, args.force)
     log.info("%d fynd totalt, %d att rapportera", len(findings), len(due))
 
@@ -250,11 +267,11 @@ def _run(args) -> int:
         if assess_error:
             log.warning("Bedömning saknas: %s", assess_error)
 
-    if due:
-        subject = report.subject(today, due, assessments)
-        body = report.build_body(today, due, assessments, overview, assess_error, todo_path=registry.get("goralista", ""))
-    else:
-        subject, body = "", "\n".join(["Inget nytt att rapportera.", "", *overview])
+    ledger = ledger_mod.load()
+    if not args.only:       # en delkörning får varken lägga till eller stänga punkter
+        _update_ledger(ledger, registry, findings, overview, assessments, state, pip_checked, now)
+    subject, body = _compose(today, due, assessments, overview, assess_error,
+                             ledger, registry.get("goralista", ""))
 
     if args.dry_run:
         print(subject or "(inget mail skulle skickas)")
@@ -262,19 +279,57 @@ def _run(args) -> int:
         print(body)
         return 0
 
-    if due and not args.no_mail:
+    if not args.only:
+        ledger_mod.save(ledger)
+    if subject and not args.no_mail:
         mailer.send_mail(subject, body)          # kastar vid fel → fynden markeras inte som rapporterade
         log.info("Mail skickat: %s", subject)
-    elif due:
+        state_mod.mark_reported(state, [f.key for f in due], now)
+    elif subject:
         print(subject)
         print(body)
-
-    if due and not args.no_mail:
-        state_mod.mark_reported(state, [f.key for f in due], now)
     state_mod.prune(state, {f.key for f in findings})
     state["last_run"] = now.isoformat(timespec="seconds")
     state_mod.save(state)
     ping(os.environ.get("VWATCH_PING_URL"))
+    return 0
+
+
+def _update_ledger(ledger: dict, registry: dict, findings: list[Finding], overview: list[str],
+                   assessments: dict, state: dict, pip_checked: set[str], now: datetime) -> None:
+    # Tillfälliga fel blir ingen punkt förrän de upprepats.
+    counts = state.get("failures", {})
+    listed = [f for f in findings if f.kind != "probe_error" or counts.get(f.key, 0) >= ERRORS_BEFORE_REPORTING]
+    pip_envs = {env["name"] for env in registry.get("python_envs", [])}
+    scopes = ledger_mod.checked_scopes(registry, findings, overview, pip_checked,
+                                       state.get("inventory_errors", []))
+    ledger_mod.update(ledger, listed, assessments, now.date(), scopes, pip_envs,
+                      reported=state.get("reported"),
+                      containers=state.get("inventory", {}).get("containers"))
+    ledger_mod.record_run(ledger, now, len(registry.get("services", [])),
+                          sum(f.kind == "probe_error" for f in findings))
+
+
+def _compose(today: date, due: list[Finding], assessments: dict, overview: list[str], assess_error: str,
+             ledger: dict, runbook: str) -> tuple[str, str]:
+    """Ämne och text. Mail går så länge något är nytt eller öppet; annars tomt ämne."""
+    pending = ledger_mod.open_items(ledger)
+    todo = ledger_mod.render(ledger, today)
+    if not due and not pending:
+        return "", "\n".join(["Inget nytt att rapportera.", "", *todo, "", *overview])
+    subject = report.subject(today, due, assessments, open_levels=[i["severity"] for i in pending])
+    body = report.build_body(today, due, assessments, overview, assess_error,
+                             todo_path=runbook, todo_lines=todo)
+    return subject, body
+
+
+def _manual(args, today: date) -> int:
+    ledger = ledger_mod.load()
+    if args.notera or args.stang:
+        ident, text = args.stang or args.notera
+        ledger_mod.add_note(ledger, ident, text, today, resolve=bool(args.stang))
+        ledger_mod.save(ledger)
+    print("\n".join(ledger_mod.render(ledger, today)))
     return 0
 
 

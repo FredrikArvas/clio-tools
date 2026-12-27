@@ -1,10 +1,17 @@
-# Göralista — uppgradera EliteDesk efter versionsbevakningen
+# Rutin — så arbetas göralistan av
 
-**Så ber du en session:** *"Läs `/home/clioadmin/19.0/clio-tools/clio-versionwatch/GORALISTA.md` på EliteDesk (`ssh clioadmin@100.107.127.104`) och arbeta av dagens versionsbevakningsmail."*
-Filen ligger i git tillsammans med bevakningen — uppdatera den där, inte på något annat ställe.
+Själva göralistan är inte den här filen. Den förs av bevakningen i `data/goralista.json`: visa den med `python vwatch.py --lista`, anteckna med `--notera ID "text"`.
+
+## Vad en session får göra
+| Utan att fråga, och rapportera | Förbered och vänta på Fredriks OK |
+|---|---|
+| felsöka, `systemctl daemon-reload`, en omstart av ett fallerat clio-jobb, `git pull --ff-only` när inget lokalt krockar, kod och tester i en gren | uppgraderingar, övriga `sudo`-kommandon, push och driftsättning, radering, allt som rör hemligheter |
+
+Varje rättning ska kunna backas och verifieras, och noteras på punkten. Där avsnitten nedan ger större frihet gäller tabellen. Det schemalagda jobbet utför aldrig åtgärder.
+
+**Så ber du en session:** *"Läs rutinen på EliteDesk, kör `vwatch.py --lista` och arbeta av de öppna punkterna."*
+Rutinen ligger i git tillsammans med bevakningen.
 Sessionen ska själv hämta fynden (se "1. Hämta fynden"), gå igenom dem **en tjänst i taget** och följa rutinen för just den tjänsten nedan.
-
-Senast uppdaterad 2026-12-23 (första omgången gjordes 2026-12-22) (alla tolv tjänster från den första bevakningen uppgraderades då).
 
 ## 0. Regler
 - Server: `clioadmin@100.107.127.104` (Tailscale; vid ProtonVPN använd LAN-IP 192.168.1.187). Kod i `~/19.0/clio-tools/`.
