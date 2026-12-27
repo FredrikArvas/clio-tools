@@ -16,6 +16,7 @@ clio-privfin/*.db
 clio-agent-mail/state.db
 clio-agent-obit/state.db
 clio-agent-job/state.db
+clio-versionwatch/data/
 
 # clio-install runtime log
 clio-install/install_log.json

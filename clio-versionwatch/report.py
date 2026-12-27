@@ -57,21 +57,6 @@ def top_severity(findings: list[Finding], assessments: dict[str, Assessment]) ->
     return min(levels, key=lambda u: URGENCY_ORDER[u]) if levels else ""
 
 
-def todo_stamp(path: str) -> str:
-    """Datum då göralistan senast uppdaterades: raden 'Senast uppdaterad YYYY-MM-DD', annars filens ändringsdatum."""
-    import re
-    from datetime import datetime
-    from pathlib import Path
-    try:
-        text = Path(path).read_text(encoding="utf-8")
-        found = re.search(r"Senast uppdaterad\s+(\d{4}-\d{2}-\d{2})", text)
-        if found:
-            return found.group(1)
-        return datetime.fromtimestamp(Path(path).stat().st_mtime).date().isoformat()
-    except OSError:
-        return ""
-
-
 def _urgency_of(finding: Finding, assessments: dict[str, Assessment]) -> str:
     found = assessments.get(finding.key)
     return found.urgency if found else ""
@@ -82,13 +67,16 @@ def top_urgency(findings: list[Finding], assessments: dict[str, Assessment]) -> 
     return min(urgencies, key=lambda u: URGENCY_ORDER[u]) if urgencies else ""
 
 
-def subject(today: date, findings: list[Finding], assessments: dict[str, Assessment]) -> str:
-    top = top_severity(findings, assessments)
+def subject(today: date, findings: list[Finding], assessments: dict[str, Assessment],
+            open_levels: list[str] | None = None) -> str:
+    levels = [severity(f, assessments) for f in findings] + [u for u in open_levels or [] if u in SEVERITY_MARK]
+    top = min(levels, key=lambda u: URGENCY_ORDER[u]) if levels else ""
     mark = f"{SEVERITY_MARK[top]} {SEVERITY_LABEL[top]} · " if top else ""
     suffix = ""
     if any(f.kind == "dependabot_alert" and f.rank == 0 for f in findings):
         suffix = ", KRITISK säkerhetsalert"
-    return f"{mark}Versionsbevakning {today.isoformat()}: {len(findings)} nytt{suffix}"
+    pending = "" if open_levels is None else f", {len(open_levels)} öppna"
+    return f"{mark}Versionsbevakning {today.isoformat()}: {len(findings)} nytt{pending}{suffix}"
 
 
 def _render_finding(finding: Finding, assessments: dict[str, Assessment]) -> list[str]:
@@ -106,12 +94,17 @@ def _render_finding(finding: Finding, assessments: dict[str, Assessment]) -> lis
 
 
 def build_body(today: date, findings: list[Finding], assessments: dict[str, Assessment],
-               overview: list[str], assess_error: str = "", todo_path: str = "") -> str:
+               overview: list[str], assess_error: str = "", todo_path: str = "",
+               todo_lines: list[str] | None = None) -> str:
     top = top_severity(findings, assessments)
     head = f"Versionsbevakning för EliteDesk, {today.isoformat()}"
     if top:
         head += f" — högsta allvarlighet: {SEVERITY_MARK[top]} {SEVERITY_LABEL[top]}"
     lines = [head, "", "Förklaring: 🔴 hög (åtgärda snart)  🟡 medel (planera)  🟢 låg (rutin)", ""]
+    if todo_lines:
+        lines += [*todo_lines, ""]
+    if findings:
+        lines += ["NYTT SEDAN SIST", ""]
     for kind, heading in SECTIONS:
         group = sorted((f for f in findings if f.kind == kind),
                        key=lambda f: (URGENCY_ORDER[_urgency_of(f, assessments)], f.rank, f.service))
@@ -126,11 +119,9 @@ def build_body(today: date, findings: list[Finding], assessments: dict[str, Asse
     lines.append("ÖVERSIKT — alla bevakade tjänster")
     lines.extend(overview)
     if todo_path:
-        stamp = todo_stamp(todo_path)
-        stamp_txt = f" (uppdaterad {stamp})" if stamp else ""
-        lines += ["", f"GÖRALISTA{stamp_txt} — be en session köra uppgraderingarna:",
-                  f"  EliteDesk (ssh clioadmin@100.107.127.104): {todo_path}",
-                  f"  Säg t.ex.: \"Läs {todo_path} på EliteDesk och arbeta av dagens versionsbevakningsmail.\""]
-    lines += ["", "Rapporterar bara nya fynd; ouppdaterade påminns efter 7–90 dagar beroende på typ.",
+        lines += ["", "ARBETA AV LISTAN — be en session:",
+                  f"  \"Läs rutinen {todo_path} på EliteDesk (ssh clioadmin@100.107.127.104), \"",
+                  "  \"kör vwatch.py --lista och arbeta av de öppna punkterna.\""]
+    lines += ["", "Mail skickas så länge något är nytt eller öppet på göralistan.",
               "Källa: clio-versionwatch på EliteDesk."]
     return "\n".join(lines)

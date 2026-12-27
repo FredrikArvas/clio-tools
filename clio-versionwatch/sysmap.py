@@ -420,6 +420,7 @@ def check_all(registry: dict, today, state: dict | None = None, run: Callable = 
     findings = find_drift(inv, registry, previous)
     if state is not None:
         state["inventory"] = snapshot(inv)
+        state["inventory_errors"] = inv["errors"]
     if write:
         out = output_path(registry)
         out.parent.mkdir(parents=True, exist_ok=True)

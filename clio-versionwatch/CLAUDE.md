@@ -7,7 +7,7 @@ Daglig bevakning av att tjänsterna på EliteDesk kör senaste release. Kodord (
 `registry.yaml` → **probe** läser körande version → **upstream** hämtar senaste release → **checker** jämför →
 nya fynd → **assess** låter Claude bedöma brådska → **mailer** skickar → **state** minns vad som rapporterats.
 
-Inga nya fynd = inget mail och inga Claude-tokens. Scriptet gör allt deterministiskt; Claude används bara
+Inget nytt och inget öppet = inget mail; inga nya fynd = inga Claude-tokens. Scriptet gör allt deterministiskt; Claude används bara
 för att tolka release notes.
 
 ## Körning
@@ -103,6 +103,20 @@ till modulen).
 - Matrix/Synapse-proben läser image-label (fungerar så länge imagen har `org.opencontainers.image.version`).
 - Docker-imagens digest-pinning (`@sha256`) ändras inte av oss: rapporten säger *att* en ny release finns, inte hur man drar den.
 
-## OS och göralista
+## Göralistan (`ledger.py`)
+
+`data/goralista.json` (utanför git) samlar fynden: `open`, `watching` (ny huvudversion, pip) och `resolved`.
+En punkt stängs bara när kontrollen som hittade den (`scope`) lyckats utan att se den. `--only` rör aldrig listan.
+Punktens id saknar versionsnummer, så en ny patchrelease är samma punkt. Trasig fil ⇒ körningen kraschar hellre än
+skriver över historiken. Mail skickas så länge något är nytt eller öppet. Odoo-modulen `clio_versionwatch`
+(repot clio-odoo-addons) speglar filen och visar statistik.
+
+```bash
+python vwatch.py --lista
+python vwatch.py --notera ID "vad som gjorts"
+python vwatch.py --stang ID "varför"      # stäng för hand (t.ex. borttagen tjänst)
+```
+
+## OS och rutin
 
 `os_checks.py` bevakar Ubuntu, kärna/omstart och NVIDIA-drivrutinen (sektionen `os:` i registry.yaml). Mailet slutar med sökvägen till göralistan (`goralista:` i registry.yaml) som en session kan köra (`GORALISTA.md`, ligger i denna katalog).
