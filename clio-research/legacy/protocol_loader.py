@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 from datetime import datetime
 from pathlib import Path
@@ -68,9 +67,3 @@ def _normalize(data: dict) -> None:
     out.setdefault("status_updates", True)
     out.setdefault("index_in_qdrant", True)
     out.setdefault("qdrant_collection", "vigil_research")
-
-
-def source_id(title: str, year: int | None, doi: str | None) -> str:
-    """Deterministisk sha256-baserad source_id för deduplicering."""
-    key = f"{(title or '').lower().strip()}|{year or ''}|{(doi or '').lower().strip()}"
-    return hashlib.sha256(key.encode()).hexdigest()[:16]

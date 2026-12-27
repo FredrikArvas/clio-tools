@@ -7,6 +7,8 @@ import time
 import logging
 import requests
 
+from source_model import make_source_id
+
 BASE_URL = "https://api.core.ac.uk/v3/search/works"
 SLEEP = 0.5
 
@@ -30,8 +32,12 @@ def search(query: str, max_results: int = 50) -> list[dict]:
     results = []
     try:
         resp = _get(BASE_URL, params, headers)
-        for item in resp.get("results", []):
-            src = _normalize(item)
+        for item in resp.get("results") or []:
+            try:
+                src = _normalize(item)
+            except (AttributeError, IndexError, TypeError, ValueError) as e:   # en trasig post stoppar inte sökningen
+                logger.info("CORE: post hoppas över (%s)", e)
+                continue
             if src:
                 results.append(src)
             if len(results) >= max_results:
@@ -65,7 +71,7 @@ def _normalize(item: dict) -> dict | None:
         return None
 
     authors = []
-    for a in item.get("authors", [])[:5]:
+    for a in (item.get("authors") or [])[:5]:
         name = a.get("name") if isinstance(a, dict) else str(a)
         if name:
             authors.append(name)
@@ -75,9 +81,8 @@ def _normalize(item: dict) -> dict | None:
     if isinstance(year, str):
         year = int(year) if year.isdigit() else None
 
-    from protocol_loader import source_id as make_id
     return {
-        "source_id": make_id(title, year, doi),
+        "source_id": make_source_id(title, year, doi),
         "title": title,
         "authors": authors,
         "year": year,
@@ -85,9 +90,9 @@ def _normalize(item: dict) -> dict | None:
         "database": "core",
         "region": None,
         "abstract": item.get("abstract"),
-        "fulltext_url": item.get("downloadUrl") or item.get("sourceFulltextUrls", [None])[0],
+        "fulltext_url": item.get("downloadUrl") or next(iter(item.get("sourceFulltextUrls") or []), None),
         "doi": doi,
-        "journal": item.get("journals", [{}])[0].get("title") if item.get("journals") else None,
+        "journal": next((j.get("title") for j in item.get("journals") or [] if isinstance(j, dict)), None),
         "phase_found": None,
         "raw_score": None,
     }

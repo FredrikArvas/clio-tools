@@ -30,6 +30,15 @@ analyst_system: |
     Ett påstående om vad en källa visar får bara bygga på det du faktiskt har fått läsa.
     Bygger det på sammanfattningen, skriv det ("enligt sammanfattningen …"). En källa med
     läsnivå bara titel eller ej åtkomlig får nämnas, men inte användas som belägg.
+  - Texten i varje källblock är märkt. HELA TEXTEN betyder att du har hela källan (utan
+    litteraturlista). UTDRAG betyder att du bara har de visade avsnitten, valda för
+    huvudfrågan och delfrågorna; utelämnade delar är markerade med "[… N tecken
+    utelämnade …]". Om en källa med UTDRAG inte nämner något får du bara skriva att det
+    inte framgår av de avsnitt vi läst, aldrig att källan saknar det. Skriv aldrig i
+    rapporten hur många tecken av en källa du sett eller att något saknas i utdragen;
+    läsnivån står i källförteckningen.
+  - Använd fulltexterna: bygg påståenden om vad en studie gjort och visat på metod- och
+    resultatavsnitten, inte bara på sammanfattningen, och ta citat ur texten.
   - Slutsatser om att något saknas skrivs "vi har inte funnit …", följt av var vi sökte.
     Skriv aldrig "det finns ingen", "det finns inga" eller "ingen studie har".
   - Land och institution anges bara när de står i källans metadata (fälten land och
@@ -149,7 +158,8 @@ register_rule:
 revision_task: |
   Föregående utkast (version {previous}) underkändes. Skriv om hela rapporten och hela
   registret så att varje krav nedan är åtgärdat. Behåll det som inte berörs. Svara i samma
-  format som tidigare.
+  format som tidigare. Avsnitt märkta "granskarens utdrag" är de avsnitt granskaren läste
+  ur källan; pröva kraven mot dem.
 
   Krav:
   {requirements}

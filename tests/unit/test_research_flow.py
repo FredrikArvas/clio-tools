@@ -20,6 +20,8 @@ sys.path.insert(0, str(HERE))
 
 import collector  # noqa: E402
 import main  # noqa: E402
+import pipeline  # noqa: E402
+import run_control  # noqa: E402
 import report_writer as rw  # noqa: E402
 import run_state as rs  # noqa: E402
 import source_model as sm  # noqa: E402
@@ -43,6 +45,11 @@ class Runner:
         text = self.texts.pop(0)
         if text == "LIMIT":
             return ClaudeResult("limit", message="You've hit your usage limit", model=model)
+        if text == "CREDIT":                    # som claude_runner klassar "Credit balance is too low"
+            from claude_runner import parse_output
+            import json as _json
+            return parse_output(_json.dumps({"is_error": True, "subtype": "success",
+                                             "result": "Credit balance is too low"}), 1, model)
         return ClaudeResult("ok", text=text, model=model,
                             usage={"input_tokens": 5000, "output_tokens": 3000}, cost_usd=0.5)
 
@@ -81,7 +88,7 @@ def env(tmp_path, monkeypatch):
     runs = tmp_path / "runs"
     monkeypatch.setenv("CLIO_RESEARCH_RUNS_DIR", str(runs))
     monkeypatch.setenv("CLIO_CONTACT_EMAIL", SECRET)
-    monkeypatch.setattr(main, "INBOX_DIR", inbox)
+    monkeypatch.setattr(run_control, "INBOX_DIR", inbox)
     monkeypatch.setattr(main, "_setup", lambda: None)
     proto = dict(tw.PROTOCOL, niva="standard", spridning="intern", hypothesis=None,
                  search_strategy={"phases": []}, output={})
@@ -116,7 +123,7 @@ def test_approved_directly(env):
     log = log_text(run_dir)
     assert f"S1_collect/1  {MODEL_COLLECTOR}  in=1200  out=300" in log
     assert f"S2_analyse/v1  {MODEL_ANALYST}  in=5000  out=3000" in log
-    assert "ref_checker.py inte byggd" in log and "granskaren inte byggd" in log
+    assert "ingen referenskontroll konfigurerad" in log and "ingen granskare konfigurerad" in log
     assert SECRET not in log and "<kontaktadress>" in log
     assert state.usage["input_tokens"] == 6200
 
@@ -201,7 +208,7 @@ def test_resume_needs_human_requires_force(env):
 
 def test_cli_run_and_resume(env, monkeypatch, capsys):
     fakes = {"runner": Runner("LIMIT")}
-    monkeypatch.setattr(main, "default_steps", lambda: steps(fakes["runner"]))
+    monkeypatch.setattr(pipeline, "default_steps", lambda: steps(fakes["runner"]))
     assert main.main(["--protocol", "clio-research-021"]) == 3
     run_id = next(env["runs"].iterdir()).name
     assert (env["runs"] / run_id / main.PROTOCOL_JSON).exists()
@@ -215,7 +222,7 @@ def test_cli_run_and_resume(env, monkeypatch, capsys):
 
 def test_cli_level_override(env, monkeypatch):
     runner = Runner(GOOD)
-    monkeypatch.setattr(main, "default_steps", lambda: steps(runner))
+    monkeypatch.setattr(pipeline, "default_steps", lambda: steps(runner))
     main.main(["--protocol", "clio-research-021", "--niva", "snabb"])
     run_dir = next(env["runs"].iterdir())
     assert json.loads((run_dir / main.PROTOCOL_JSON).read_text(encoding="utf-8"))["niva"] == "snabb"
@@ -231,10 +238,25 @@ def test_cli_incomplete_protocol_is_clear_error(env, capsys):
     assert not env["runs"].exists() or not any(env["runs"].iterdir())
 
 
-def test_cli_legacy_flag_uses_old_flow(env, monkeypatch, tmp_path):
-    called = []
-    monkeypatch.setattr(main, "_legacy_run", lambda pid, resume_run_id: called.append(pid))
-    for name in ("RUNNING_DIR", "DONE_DIR"):
-        monkeypatch.setattr(main, name, tmp_path / name)
-    assert main.main(["--legacy", "--protocol", "clio-research-021"]) == 0
-    assert called == ["clio-research-021"]
+def test_cli_legacy_flag_is_removed(env):
+    """Det äldre flödet ligger i legacy/legacy_main.py; main.py har ingen --legacy."""
+    with pytest.raises(SystemExit) as exc:
+        main.main(["--legacy", "--protocol", "clio-research-021"])
+    assert exc.value.code == 2
+
+
+def test_credit_error_pauses_as_paused_auth_and_resumes(env):
+    state, run_dir, protocol = new_run(env)
+    mails = []
+    st = steps(Runner("CREDIT"))
+    st.notify = lambda subject, body, attachments=None: mails.append((subject, body)) or True
+    state = main.run_pipeline(state, run_dir, protocol, st)
+    assert state.status == "paused_auth" and state.paused_step == "S2_analyse"
+    assert main.exit_code(state) == 3
+    assert any(s.startswith("paused_auth") and "logga in" in b for s, b in mails)
+    assert "paused_auth" in log_text(run_dir)
+
+    state, run_dir, protocol = main.open_run(state.run_id, env["runs"])
+    assert main.prepare_resume(state, run_dir) and state.current_step == "S2_analyse"
+    state = main.run_pipeline(state, run_dir, protocol, steps(Runner(GOOD), Collect()))
+    assert state.status == "ready_for_human"

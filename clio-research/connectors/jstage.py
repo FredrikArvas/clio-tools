@@ -5,6 +5,8 @@ from __future__ import annotations
 import time
 import logging
 import requests
+
+from source_model import make_source_id
 import xml.etree.ElementTree as ET
 
 BASE_URL = "https://api.jstage.jst.go.jp/searchapi/do"
@@ -80,9 +82,8 @@ def _parse(xml_text: str, max_results: int) -> list[dict]:
 
             summary = _text(entry, "atom:summary", ns)
 
-            from protocol_loader import source_id as make_id
             results.append({
-                "source_id": make_id(title, year, None),
+                "source_id": make_source_id(title, year, None),
                 "title": title,
                 "authors": authors[:5],
                 "year": year,

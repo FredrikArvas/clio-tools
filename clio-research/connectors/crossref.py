@@ -13,6 +13,7 @@ from .metadata import crossref_affiliations, crossref_source_type
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 from contact import contact_email, redact  # noqa: E402
+from source_model import make_source_id  # noqa: E402
 
 BASE_URL = "https://api.crossref.org/works"
 SLEEP = 0.3
@@ -100,9 +101,8 @@ def _normalize(item: dict) -> dict | None:
     country_codes, institutions = crossref_affiliations(item.get("author"))
     cited = item.get("is-referenced-by-count")
 
-    from protocol_loader import source_id as make_id
     return {
-        "source_id": make_id(title, year, doi),
+        "source_id": make_source_id(title, year, doi),
         "title": title,
         "authors": authors,
         "year": year,

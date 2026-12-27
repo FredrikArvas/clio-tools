@@ -157,7 +157,7 @@ def test_s1_merges_indexes_web_and_moves_mismatches(tmp_path):
     assert res.counts["web"] == 2 and res.counts["web_rejected"] == 3 and res.counts["mismatches"] == 1
 
     md = (tmp_path / "01_sources.md").read_text(encoding="utf-8")
-    assert "Saknas i CrossRef: DOI:n gick inte att slå upp i CrossRef" in md
+    assert "Saknas i CrossRef: DOI:n gick inte att slå upp i CrossRef eller DataCite" in md
     assert "| 3 | Nära men felträff | relevans |" in md
 
 
@@ -165,7 +165,9 @@ def test_prompt_has_sources_and_web_task(tmp_path):
     f = Fakes([reply(GOOD)])
     f.collect(tmp_path, protocol())
     prompt = f.prompts[0]
-    assert "[1] Nära källa ett (2014)" in prompt and "Utdrag 1" in prompt
+    assert "[1] Nära källa ett (2014)" in prompt
+    # Insamlaren ser nu det mest frågenära avsnittet ur den sparade fulltexten, inte fetch.excerpt.
+    assert "Mest frågenära avsnitt i fulltexten" in prompt and "Text för Nära källa ett" in prompt
     assert "Hynek 1972" in prompt and "https://example.org/rapport.pdf" in prompt
     assert "Google Scholar: Hynek review" in prompt and "högst 10 fynd" in prompt
     assert "Fjärran om fiskar" not in prompt
@@ -293,3 +295,28 @@ def test_web_find_with_known_title_is_rejected():
               "role": "direkt", "why": "Samma verk.", "query": "q"}]
     new, rejected = collector.web_sources(finds, existing, "standard")
     assert new == [] and rejected[0]["reason"] == "titeln finns redan i underlaget"
+
+
+def test_cap_by_level_gives_each_sub_question_its_turn():
+    # 50 källor nära huvudfrågan, en enda nära delfråga A; taket på snabb är 40
+    def src(i, main, a):
+        return {"title": f"k{i}", "relevance": {"similarity": main}, "_axis_similarity": [main, a]}
+    sources = [src(i, 0.6 - i * 0.001, 0.1) for i in range(50)] + [src(99, 0.345, 0.7)]
+    kept, over = collector.cap_by_level(sources, "snabb")
+    assert len(kept) == 40 and any(s["title"] == "k99" for s in kept)
+    assert all("_axis_similarity" not in s for s in kept + over)
+    assert "delfråga" in over[0]["filtered"]["reason"]
+
+
+def test_cap_by_level_reserves_protocol_venues():
+    protocol = {"web_targets": [{"database": "Journal of Scientific Exploration"},
+                                {"database": "GEIPAN (cnes-geipan.fr)"}, {"database": "HAL"}]}
+    names, domains = collector.priority_venues(protocol)
+    assert names == {"journal of scientific exploration"} and domains == {"cnes-geipan.fr"}
+    sources = [{"title": f"k{i}", "relevance": {"similarity": 0.6 - i * 0.001}} for i in range(50)]
+    sources.append({"title": "Cockrell", "journal": "Journal of Scientific Exploration",
+                    "relevance": {"similarity": 0.30}})
+    sources.append({"title": "GEIPAN-not", "url": "https://www.cnes-geipan.fr/x.pdf", "relevance": {"similarity": 0.2}})
+    kept, over = collector.cap_by_level(sources, "snabb", (names, domains))
+    titles = {s["title"] for s in kept}
+    assert len(kept) == 40 and {"Cockrell", "GEIPAN-not"} <= titles

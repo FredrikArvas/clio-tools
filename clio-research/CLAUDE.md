@@ -30,7 +30,7 @@ main.py (orkestrerare, state i ~/clio-research-runs/<run_id>/state.json)
 ```
 
 **Statuser:** `inbox → collecting → analysing → reviewing → revising → ready_for_human → delivered`
-(samt `needs_human`, `paused_limit`)
+(samt `needs_human`, `paused_limit`, `paused_auth`)
 
 ---
 
@@ -46,23 +46,27 @@ Opus-alias `opus` → 5.5, verifierat på servern 2026-10-28.
 
 ---
 
-## Starta en körning
+## Starta en körning (v2, servern)
 
-1. Lägg protokollfil i `inbox/`:
-
-```
-inbox/clio-research-NNN.md
-```
-
-2. Kör från `clio-tools/`-roten:
+v2 är driftsatt i en egen katalog: **`~/research-v2/clio-tools`** (gren
+`claude/research-v2-fulltext-0aee83`, utrullad med `git bundle` + `scp`; `.env` är en länk till
+`~/19.0/clio-tools/.env`). `~/19.0/clio-tools` körs inte av v2 och ska inte röras.
 
 ```bash
-python3 clio-research/main.py --protocol clio-research-NNN
+cd ~/research-v2/clio-tools
+nohup python3 clio-research/main.py --protocol clio-research-NNN --niva delbar \
+    [--save-to "/mnt/wde2/Dropbox/projekt/Clio-projekt/Clio Resarch/NN_mapp"] \
+    > ~/logs/clio-research-NNN.log 2>&1 &
 ```
 
-> **Server:** clio-tools-roten är `~/19.0/clio-tools/`, **inte** `~/clio-tools/`
-> Bakgrundsstart:
-> `nohup python3 clio-research/main.py --protocol clio-research-NNN > ~/logs/clio-research-NNN.log 2>&1 &`
+Protokollet läggs i `~/research-v2/clio-tools/clio-research/inbox/` (`NNN.md` före `NNN.json`).
+Leveransen hamnar i `<save_to>/v2_<datum>/` (D4). `save_to` tas från `--save-to`, annars
+protokollets `output.save_to`, annars OUTPUTPATHS-raden omräknad till `/mnt/wde2/Dropbox`
+om mappen finns.
+
+Miljövariabler: `CLIO_DOCX_PROFILE` (standard `aiab`), `CLIO_RESEARCH_MAIL=0` (inga mail),
+`CLIO_RESEARCH_EMBED=0` (ingen Ollama, lexikalt urval), `CLIO_RESEARCH_ANALYST_TEXT_CHARS`,
+`CLIO_RESEARCH_REVIEW_TEXT_CHARS`, `CLIO_RESEARCH_RUNS_DIR`, `CLIO_MAIL_DIR`.
 
 ---
 
@@ -74,8 +78,16 @@ python3 clio-research/main.py --protocol clio-research-NNN
   protocol.md           kopia av inboxfilen
   01_sources.md/.json   insamling
   02_draft_vN.md        utkast (alla versioner sparas)
-  03_refcheck_vN.md     deterministisk referenskontroll
-  03_review_vN.md       granskning
+  02_passages.json      fulltexturvalet för analytikern (cache)
+  02_shown_vN.json      läsomfånget per källa som analytikern såg i utkast N (intervall)
+  03_review_texts_vN.json  läsomfånget granskaren såg i granskningen av utkast N
+  03_lint_vN.md/.json   rapportkontroll (report_lint)
+  03_refcheck_vN.md/.json  deterministisk referenskontroll (S3a)
+  03_review_vN.md/.json granskning (S3b), svaren i 03_review_response_*.txt
+  03_requirements_vN.json  kravlistan som skickade utkast N tillbaka till S2
+  03_counter.md/.json   motbevisvarvet (B15, delbar)
+  04_delivery.json      leveransen (Word, kopia, Qdrant)
+  kallor/kNN.md         hela källtexterna
   final.md / final.docx
   run.log               steg, status, token-förbrukning per steg
 ```
@@ -107,7 +119,7 @@ Standardkatalog kan bytas med `CLIO_RESEARCH_RUNS_DIR`.
 - Gitignorerade på laptopen — skickas med `scp`:
 
 ```bash
-scp inbox/clio-research-NNN.md clioadmin@100.107.127.104:~/19.0/clio-tools/clio-research/inbox/
+scp inbox/clio-research-NNN.md clioadmin@100.107.127.104:~/research-v2/clio-tools/clio-research/inbox/
 ```
 
 - Numrering följer Dropbox-mappnumret (mapp `021_UFO_klassificeringar` → `clio-research-021.md`).
@@ -138,7 +150,7 @@ ersätter adressen (och URL-kodade varianter) med `<kontaktadress>` i felmeddela
 loggar. Adressen får aldrig hamna i sparade filer, loggfiler eller testdata.
 
 ### `source_model.py`
-Definierar källformatet för `01_sources.json` (kontraktet i PLAN_research_pipeline_v2.md
+Definierar källformatet för `01_sources.json` och `make_source_id` (deterministiskt id som connectorerna sätter på råträffar) (kontraktet i PLAN_research_pipeline_v2.md
 avsnitt 12). Konverterar rå API-träffar till källobjekt (`from_raw_hit`), validerar hela
 listan mot kontraktet (`validate_sources`), och läser/skriver filen atomiskt. Fältnamnen
 är bindande och får inte ändras; `FETCH_ROUTES` och `READ_LEVELS` speglar planens
@@ -193,15 +205,23 @@ påståenderegistret). Ett MÅSTE ger `REVISE`. Avsnittsordningen per nivå
 
 ## Flödet v2 (spår 5, 2026-11-15)
 
-`main.py` kör v2 som standard; det äldre åttafasflödet ligger bakom `--legacy` tills v2 är provat.
+`main.py` är en tunn CLI. Flödet ligger i `pipeline.py` (ett steg per funktion i `STEP_HANDLERS`, ny logik för P3/P4 läggs till där), start och återupptag i `run_control.py`, tillståndet i `run_state.py`. Det äldre åttafasflödet ligger i `legacy/legacy_main.py`.
 
 ```bash
 python3 clio-research/main.py --protocol clio-research-NNN [--niva snabb|standard|delbar]
 python3 clio-research/main.py --resume <run_id> [--force]   # efter paused_limit, avbrott (--force efter needs_human)
 python3 clio-research/main.py --list | --status <run_id>
+python3 clio-research/main.py --resume <run_id> --force --manual-draft FIL [--manual-claims FIL]
 ```
 
-Slutkod: 0 `ready_for_human`, 2 protokollfel, 3 `paused_limit`, 4 `needs_human`.
+`--manual-draft` (efter `needs_human`): utkastet kopieras in som nästa version (`02_draft_vN.md`,
+registret som `02_claims_vN.json`; utan `--manual-claims` kopieras föregående versions register),
+och en rad i Metod säger att versionen är manuellt reviderad. Flödet kör steget `S2_manual`
+(rapportkontroll; MÅSTE → `needs_human`), S3a och ett extra granskningsvarv utanför varvtaket.
+PASS → S4 som vanligt, med `manual_draft` i `04_delivery.json`, run.log och statusmailet.
+REVISE (eller MÅSTE i S3a) → `needs_human` utan automatisk revision (`03_requirements_vN.json`).
+
+Slutkod: 0 `ready_for_human`, 2 protokollfel (även ogiltigt `--manual-draft`), 3 `paused_limit`/`paused_auth`, 4 `needs_human`.
 
 - `protocol_parser.py` läser mallen (`inbox/<id>.md`, PROMPT_TEMPLATE v2.0) eller JSON. Nya fält:
   `Nivå` (standard om inget anges) och `Spridning` (intern). Huvudfråga, Del 3 och minst en sökterm krävs;
@@ -213,27 +233,159 @@ Slutkod: 0 `ready_for_human`, 2 protokollfel, 3 `paused_limit`, 4 `needs_human`.
   → `01_sources.json`, `01_filtered.json`, `01_sources.md`, `kallor/`.
 - S2: `report_writer.analyse`/`revise` + `check` (report_lint). MÅSTE → revision, högst `Max revisionsvarv`
   (2), sedan `needs_human`. Kravlistan per utkast sparas i `03_lint_v<k>.json`.
-- S3a, S3b och S4 är platshållare i `run_pipeline` (ref_checker, granskaren, motbevisvarvet, leverans).
+- S3a–S4 se nedan (2026-12-24).
 - Tokens och modell per anrop i `run.log`; kontaktadressen maskas.
 
-## Aktuellt utvecklingsläge: v2, sprint P1
+## Fulltext till analytikern, S3 och S4 (spår A, 2026-12-24)
+
+### Fulltext: `passage_selector.py`
+Tidigare såg analytikern bara `fetch.excerpt` (≤ 8 000 tecken, huvud + slut) inom 240 000
+tecken totalt, och insamlaren 600 tecken. Nu:
+- **Hela texten när den ryms.** Opus 5.5 har 1M tokens kontext; provat på servern 2026-12-24
+  med 674k tecken (325k tokens) via `claude -p`. Budgeten är 1M tecken källtext för S2 på
+  standard/delbar (≈ 400k tokens; lämnar plats för revisionens föregående utkast och svaret),
+  300k på snabb (Sonnet), 400k för revisioner och granskaren (se Förbrukning).
+- **Annars utdrag per delfråga.** Texten delas i ~1 500 tecken långa bitar; början och
+  slutsatsavsnittet tas alltid med; sedan turas huvudfrågan och delfrågorna om att välja sin
+  bästa bit. Poäng: bge-m3 via Ollama (cosinus) – det är samma inbäddning som relevansfiltret
+  och Qdrant använder – med deterministisk lexikal reserv (idf-viktad termöverlapp) om
+  Ollama inte svarar. Långa texter förgallras lexikalt till 60 bitar före inbäddningen (serverns GTX 1050 Ti tar ~1 s per bit).
+- **Budget efter roll och längd** (direkt 3, analogi 1,5, bakgrund 1; vattenfyllning, så att
+  korta texter inte tar mer än de behöver).
+- **Märkning:** varje källblock säger `HELA TEXTEN` eller `UTDRAG … N av M tecken`, med
+  `[… N tecken utelämnade …]` och vilken delfråga ett utdrag valdes för. Systemprompten
+  förbjuder slutsatser om vad en källa med utdrag saknar.
+- Urvalet cachas i `02_passages.json`, så att revisioner ser samma utdrag och bara nya
+  källor (motbevisvarvet) räknas om.
+- Insamlaren ser sammanfattning + mest frågenära avsnitt i fulltexten (1 800 tecken per
+  källa, tak 220k tecken totalt), lexikalt urval för att hålla S1 snabbt.
+- Säkerhetsmodellen är oförändrad: Python läser `kallor/` och lägger texten i prompten;
+  ingen modell får filverktyg.
+
+### S3a `ref_checker.py`
+Deterministisk. K1–K4 (MÅSTE): `[n]` ↔ källförteckning ↔ `01_sources.json` ↔ register, DOI i
+källförteckningen = källans DOI. K5–K6 (BÖR): DOI finns i CrossRef, CrossRef-titeln liknar
+underlagets. K7 (BÖR): URL svarar 200/3xx; 401/403/429 noteras. K8 (MÅSTE): `belagt` på
+källor som bara har titel. Nätfel blir aldrig MÅSTE. MÅSTE → revision (räknas som
+granskningsvarv). URL-svar cachas i `03_urlcache.json`. DOI som saknas i CrossRef slås upp i
+DataCite (Zenodo, OSF, figshare); DOI-uppslagen görs två åt gången med paus/omförsök vid 429.
+
+### S3b `reviewer.py` och `counter_round.py`
+- Granskaren: Opus 5.5, roll `reviewer` (bara WebFetch), ny session. Ser protokollet (med
+  dess granskningskriterier), utkastet, registret, rapportkontrollens BÖR, referenskontrollen,
+  bortfiltrerade källor och källtexterna för de citerade källorna (hela texten eller utdrag
+  valda per påstående och citat). Prompter: `config/prompts_s3.yaml`.
+- B11 steg 2: granskaren kan begära hela texten för högst fem bortfiltrerade källor; ett
+  andra anrop görs då. Urvalsfel (`include_sources`) flyttas från `01_filtered.json` till
+  `01_sources.json` före revisionen.
+- Verdikt PASS/REVISE/FAIL med MÅSTE/BÖR; PASS med MÅSTE räknas som REVISE. FAIL →
+  `needs_human`. Revisioner efter S3: standard 1, delbar 2; därefter `needs_human`.
+  Rapportkontrollens revisionsvarv räknas om per granskningsvarv.
+- Motbevisvarvet (B15, bara delbar, en gång före första granskningen): insamlaren söker
+  motexempel på flera språk utanför indexen; fynden går via CrossRef och fulltextkedjan in
+  i `01_sources.json` (`phase_found: motbevis`) och visas för granskaren. Sökningarna loggas i
+  `03_counter.md` (sökomfång för negativa slutsatser).
+
+### Lärdomar från provkörningen 2026-12-24 (021, snabb, servern)
+- **Utdatataket:** Claude Code delar svar vid 32 000 utdatatokens (tänkande räknas in) och
+  `--output-format json` ger då bara sista delen. `claude_runner` sätter därför
+  `CLAUDE_CODE_MAX_OUTPUT_TOKENS` per modell (Opus 5.5 128 000, Sonnet 4.6 64 000), och
+  `report_lint` R06 räknar med samma tak.
+- **Citat över sidbrytningar:** PDF-text har fotnoter och lösa tecken mitt i meningar.
+  `report_lint.quote_found` godtar högst två avbrott om högst 700 tecken när orden i övrigt
+  står i följd (citat under sex ord måste stå ordagrant).
+- Ett snabbprov tog ≈ 50 min (S1 ≈ 9 min, S2 med Sonnet ≈ 10 min per utkast).
+
+### Förbrukning och kandidattak (efter 021 delbar, 2026-12-24 kväll)
+021 delbar tog två 5-timmarsfönster: S1 ≈ 1,0M tokens in (Sonnet, mest cacheläsning), sju
+Opus-anrop à 0,47–0,49M (S2 ×4, S3b ×3) ≈ 3,3M, motbevisvarvet 0,64M (Sonnet). Anropen delar
+ingen promptcache (minuter mellan dem), så det som räknas är mängden text.
+- **Revisioner** ser fulltext bara för fokuskällorna: citerade i föregående rapport/register,
+  nämnda i kraven, tillkomna efter första utkastet (motbevis, granskarens intag). Övriga visas
+  med metadata och sammanfattning och märkningen att texten inte visas. Budget 400k tecken
+  (`CLIO_RESEARCH_REVISION_TEXT_CHARS`), cache `02_passages_rev.json`. Första utkastet har kvar 1M.
+- **Granskaren** 400k tecken (tidigare 900k) för citerade källor, utdrag valda per påstående.
+- Uppmätt efter ändringen (021 v4, 2026-12-24 20:48): granskningen 312k tokens in (förut 468–490k);
+  granskarens andra pass (läser bortfiltrerade källor, B11) kostade 400k till. Uppskattning per
+  delbar-körning med två granskningsvarv: Opus ≈ 3,3M → ≈ 2,0–2,4M tokens in (revisionerna ej
+  uppmätta än). Nästa steg om det behövs: andra passet bara med de begärda texterna.
+- `run.log` visar `cache_läst=` när anropet läste ur promptcachen.
+- **Kandidattaket** (40/80/120) fylls med kvot per delfråga: grovsållningen mäter likhet mot
+  huvudfrågan och varje delfråga, och frågorna turas om att välja sin mest lika källa. Förut
+  rankades bara mot huvudfrågan, och Cockrell m.fl. (2023) föll bort med likhet 0,345.
+  Det räckte inte: Cockrells sammanfattning nämner inte samstämmighetsmätningen (bästa plats
+  170 av 437 mot någon fråga). Därför reserveras högst 20 % av taket för källor från
+  tidskrifter och domäner som protokollets webbmål pekar ut (`priority_venues`), högst
+  likhet först – Cockrell ligger i Journal of Scientific Exploration.
+- Gränsträffar som "You've hit your 5-hour limit · resets 8:30pm" ger `paused_limit`.
+- Konto- och inloggningsfel ("this login reached its time limit and cannot be renewed",
+  "Credit balance is too low", även när de bara står i stderr) ger `paused_auth` (slutkod 3,
+  kontrollpunkt som vid gränsen). Statusmailet säger att någon måste logga in på nytt eller
+  fylla på krediten; `--resume` fortsätter sedan där körningen stannade.
+
+### Läsomfånget mellan analytiker och granskare (2026-12-25)
+009 v6 och 004 v5 gick till `needs_human` på MÅSTE som bara gällde läsomfånget: revisionen
+fick andra och kortare utdrag än granskaren, analytikern skrev "saknas i utdragen" och
+granskaren citerade samma avsnitt. Nu (`read_scope.py`):
+- Analytikerns och granskarens urval sparas som teckenintervall (`02_shown_vN.json`,
+  `03_review_texts_vN.json`; positioner i texten utan litteraturlista).
+- Revisionen får **unionen** av sitt eget urval och granskarens fönster för varje källa
+  som kraven nämner med [n] och varje källa som föregående rapport påstod saknade text.
+  Avsnitten märks "vald för: granskarens utdrag". Det kan ta revisionen över 400k-budgeten
+  med högst granskarens egen mängd.
+- Granskaren ser vid varje källa "Analytikern såg: hela texten / N av M tecken (tecken …)"
+  och ombeds ange teckenposition för krav om avsnitt analytikern inte såg; uppgifter om
+  läsomfång i rapporten blir BÖR.
+- Före revisionen flaggar Python deterministiskt meningar i föregående rapport som säger att
+  text saknas i utdragen eller anger "N av M tecken" för en källa granskaren sett. De blir
+  MÅSTE-krav först i kravlistan, med granskarens och revisionens läsomfång.
+- Analytikerns systemprompt förbjuder teckenantal och "saknas i utdragen" i rapporten.
+
+### S1-connectorer (2026-12-25)
+- `connectors/arxiv.py`: arXiv API (Atom), alla ord måste finnas, högst ett anrop per 3 s,
+  DOI 10.48550/arxiv.<id> om arXiv inte anger förlagets. "arXiv" i Del 2 blir nu en
+  indexsökning, inte ett webbmål. Akronymen UAP ger träffar om "universal adversarial
+  perturbations"; grovsållningen och insamlaren sorterar bort dem.
+- `connectors/core_api.py`: tomma `sourceFulltextUrls`/`journals` fällde hela sökningen
+  ("list index out of range"); nu tolereras de, och en trasig post hoppas över.
+
+### S4 `delivery.py` och `notify.py`
+- `final.md`, `final.docx` via `node clio-docx/md2docx.js … --profile $CLIO_DOCX_PROFILE`
+  (standard `aiab`; spår B:s `research` när den finns), kopia till `save_to/v2_<datum>/`
+  (rapport, granskning, referenskontroll, motbevisvarv, källunderlag, register), Qdrant
+  `vigil_research` (fel loggas, leveransen fortsätter). Word-fel stoppar inte leveransen.
+- Statusmail (B12) vid start, `ready_for_human` (Word bifogad), `needs_human`, `paused_limit`,
+  bara till Fredrik. Skickas via clio-agent-mail i en **egen process**, så att dess `.env`
+  aldrig laddas i pipelinens process. `CLIO_RESEARCH_MAIL=0` stänger av.
+
+## Aktuellt utvecklingsläge: v2
 
 | Sprint | Status | Innehåll |
 |--------|--------|----------|
 | P0 Grund | ✅ Klar 2026-10-28 | `claude_runner.py`, `run_state.py`, 20 tester gröna |
 | P1 Insamling | ✅ Byggd 2026-11-15 (spår 5) | `protocol_parser.py`, `collector.py`, flödet i `main.py` – ej provkört med modell |
-| P2 Analys | Väntar P1 | S2-prompt, `NEEDS_SEARCH`-varv, versionerade utkast |
-| P3 Granskning | Väntar P2 | `ref_checker.py`, S3b-prompt, revisionsloop, verdiktparser |
-| P4 Leverans | Väntar P3 | `clio-docx` i git och på servern, Dropbox, mail, Qdrant |
+| P2 Analys | ✅ 2026-11-15, fulltext 2026-12-24 | S2-prompt, versionerade utkast, fulltexturval (`NEEDS_SEARCH` ej byggt) |
+| P3 Granskning | ✅ Byggd 2026-12-24 | `ref_checker.py`, `reviewer.py`, `counter_round.py`, revisionsloop |
+| P4 Leverans | ✅ Byggd 2026-12-24 | `delivery.py`, `notify.py`; driftsatt i `~/research-v2/clio-tools` |
 | P5 Drift | Väntar P4 | systemd-timer, `paused_limit`-återupptag |
 
 Plan: `C:\Users\fredr\Dropbox\projekt\Clio-projekt\Clio Resarch\PLAN_research_pipeline_v2.md`
 
 ---
 
-## R1.x pipeline (aktiv på servern tills v2 är klar)
+## R1.x pipeline (legacy/)
 
-Den gamla 8-fas-pipelinen (`main.py`) körs fortfarande på servern och hanterar körningarna 001–022.
+Den gamla 8-fas-pipelinen är flyttad till `clio-research/legacy/` (`legacy_main.py`, `protocol_loader.py`,
+`citation_chaser.py`, `report_builder.py`, `pdf_builder.py`, `word_builder.py`, `status_mailer.py`,
+`reindex_vigil_research.py`, `archive/`). Den hanterade körningarna 001–022 och raderas när de är färdiga och
+re-indexerade. Delade moduler ligger kvar i `clio-research/`: `search_runner`, `credibility_scorer`,
+`relevance_filter`, `embedder`, `qdrant_indexer`, `connectors/`.
+
+```bash
+python3 clio-research/legacy/legacy_main.py --protocol clio-research-021   # --list | --status | --resume
+```
+
+`--legacy` finns inte längre i `main.py`. Stoppa R1.x-tjänsten på servern innan denna ändring driftsätts.
 
 | Fas | Label |
 |-----|-------|

@@ -244,6 +244,10 @@ def _split_regions(sections: list[Section]) -> tuple[list[Section], list[Section
 
 # ── Normalisering för citatsökning ────────────────────────────────────────────
 
+_CJK = "\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uff66-\uff9f\u3000-\u303f"
+_CJK_GAP_RE = re.compile(rf"(?<=[{_CJK}]) (?=[{_CJK}])")
+
+
 def normalize_text(text: str) -> str:
     """Gör källtext och citat jämförbara: ligaturer, citattecken, bindestreck och blanktecken."""
     s = unicodedata.normalize("NFKC", text or "")
@@ -252,13 +256,16 @@ def normalize_text(text: str) -> str:
     s = s.translate(str.maketrans({"’": "'", "‘": "'", "‚": "'", "“": "'", "”": "'", "„": "'",
                                    "«": "'", "»": "'", '"': "'", "–": "-", "—": "-", "‐": "-", "‑": "-"}))
     s = re.sub(r"\s+", " ", s).lower()
+    s = _CJK_GAP_RE.sub("", s)                # radbrytning mellan kinesiska/japanska tecken är inget ordmellanrum
     s = re.sub(r"(\w)- (\w)", r"\1\2", s)     # avstavning över radbrytning i PDF-text
     s = re.sub(r"[*_`]", "", s)
     return s.strip()
 
 
 def quote_found(quote: str, haystack: str) -> bool:
-    """Sant om citatet finns i texten. '…' delar citatet i delar som ska hittas i ordning."""
+    """Sant om citatet finns i texten. '…' delar citatet i delar som ska hittas i ordning.
+    Hittas en del inte ordagrant prövas den ord för ord med högst två avbrott (PDF-text där en
+    fotnot, ett sidhuvud eller ett lösryckt tecken hamnat mitt i meningen vid sidbrytningen)."""
     fragments = [normalize_text(f) for f in _ELLIPSIS_RE.split(quote or "")]
     fragments = [f.strip(" '") for f in fragments if len(f.strip(" '")) >= MIN_FRAGMENT_CHARS]
     if not fragments:
@@ -266,10 +273,51 @@ def quote_found(quote: str, haystack: str) -> bool:
     pos = 0
     for frag in fragments:
         idx = haystack.find(frag, pos)
-        if idx < 0:
+        if idx >= 0:
+            pos = idx + len(frag)
+            continue
+        end = _aligned_end(frag, haystack, pos)
+        if end is None:
             return False
-        pos = idx + len(frag)
+        pos = end
     return True
+
+
+_WORD_RE = re.compile(r"\w+", re.UNICODE)
+MAX_QUOTE_BREAKS = 2            # avbrott i källtexten som tolereras inne i ett citat
+MAX_BREAK_CHARS = 700           # högst så många tecken per avbrott (en fotnot, ett sidhuvud)
+MIN_ALIGNED_WORDS = 6           # kortare citat måste finnas ordagrant
+
+
+def _aligned_end(fragment: str, haystack: str, start: int) -> int | None:
+    """Slutposition om citatets ord finns i följd i texten med högst MAX_QUOTE_BREAKS avbrott,
+    vart och ett kortare än MAX_BREAK_CHARS; annars None. Varje stycke mellan avbrotten måste
+    vara minst tre ord (sista minst två), så att enstaka vanliga ord inte räcker."""
+    words = _WORD_RE.findall(fragment)
+    if len(words) < MIN_ALIGNED_WORDS:
+        return None
+    hay = [(m.group(0), m.start(), m.end()) for m in _WORD_RE.finditer(haystack, start)]
+    anchor = words[:3]
+    for i in range(len(hay) - 2):
+        if [h[0] for h in hay[i:i + 3]] != anchor:
+            continue
+        j, k, breaks, run = 0, i, 0, 0
+        while j < len(words) and k < len(hay):
+            if hay[k][0] == words[j]:
+                j, k, run = j + 1, k + 1, run + 1
+                continue
+            if breaks >= MAX_QUOTE_BREAKS or run < 3:
+                break
+            nxt = words[j:j + 3]
+            limit = hay[k][1] + MAX_BREAK_CHARS
+            jump = next((m for m in range(k + 1, len(hay)) if hay[m][1] > limit or
+                         [h[0] for h in hay[m:m + len(nxt)]] == nxt), None)
+            if jump is None or hay[jump][1] > limit:
+                break
+            k, breaks, run = jump, breaks + 1, 0
+        if j == len(words) and run >= 2:
+            return hay[k - 1][2]
+    return None
 
 
 def source_haystack(source: dict, run_dir: Path | None) -> str:
@@ -503,6 +551,73 @@ def check_wording(sections: list[Section], body: list[Section], level: str,
 
 # ── Regler: påståenderegistret ────────────────────────────────────────────────
 
+def _claim_format_problems(c: dict) -> tuple[list[str], list]:
+    """Formatfel på en registerrad (R18) och dess källnummer (tom lista om de är ogiltiga)."""
+    problems = []
+    if not (c.get("claim") or "").strip():
+        problems.append("påståendet saknas")
+    if c.get("status") not in CLAIM_STATUSES:
+        problems.append(f"status {c.get('status')!r} är inte en av {', '.join(CLAIM_STATUSES)}")
+    if c.get("read_level") not in READ_LEVELS:
+        problems.append(f"läsnivå {c.get('read_level')!r} är okänd")
+    nums = c.get("sources")
+    if not isinstance(nums, list) or not nums or not all(isinstance(n, int) for n in nums):
+        problems.append("källor ska vara en icke-tom lista med nummer")
+        nums = []
+    return problems, nums
+
+
+def _claim_source_findings(c: dict, place: str, nums: list, by_n: dict, known: list[dict]) -> list[Finding]:
+    """R18: källorna finns i underlaget och läsnivån överstiger inte vad som lästs."""
+    found = []
+    unknown = [n for n in nums if n not in by_n]
+    if unknown:
+        found.append(Finding(MUST, "R18 register-kallor", place,
+                             f"Källorna {_numlist(unknown)} finns inte i underlaget."))
+    if known and c.get("read_level") in READ_RANK:
+        best = max(READ_RANK.get(s.get("read_level"), 0) for s in known)
+        if READ_RANK[c["read_level"]] > best:
+            found.append(Finding(MUST, "R18 register-lasniva", place,
+                                 f"Påståendet anger läsnivå {c['read_level']}, men källorna är bara "
+                                 "lästa på lägre nivå. Ange den läsnivå som faktiskt lästs."))
+    return found
+
+
+def _claim_quote_findings(c: dict, place: str, known: list[dict], haystacks: dict[int, str],
+                          run_dir: Path | None) -> list[Finding]:
+    """R17: ett belagt påstående har ett ordagrant citat som finns i en av källorna."""
+    if c.get("status") != "belagt":
+        return []
+    quote = (c.get("quote") or "").strip()
+    if not quote:
+        return [Finding(MUST, "R17 register-citat", place,
+                        "Påståendet är \"belagt\" men saknar citat. Lägg till ett ordagrant "
+                        "citat eller ändra status.")]
+    if not known:
+        return []
+    for s in known:
+        if s["n"] not in haystacks:
+            haystacks[s["n"]] = source_haystack(s, run_dir)
+    if any(quote_found(quote, haystacks[s["n"]]) for s in known):
+        return []
+    return [Finding(MUST, "R17 register-citat", place,
+                    f"Citatet \"{quote[:60]}\" finns inte i källtexten eller "
+                    f"sammanfattningen för {_numlist([s['n'] for s in known])}. "
+                    "Kopiera citatet ordagrant eller ändra status.")]
+
+
+def _claim_convergence_findings(c: dict, place: str, known: list[dict]) -> list[Finding]:
+    """R19: geografisk konvergens kräver minst två länder i källornas metadata."""
+    if not (known and _CONVERGENCE_RE.search(c.get("claim") or "")):
+        return []
+    countries = {cc for s in known for cc in s.get("country_codes") or []}
+    if len(countries) >= 2:
+        return []
+    return [Finding(MUST, "R19 geografi", place,
+                    f"Påståendet anger geografisk konvergens, men källornas metadata visar "
+                    f"{len(countries)} land. Stryk konvergensen.")]
+
+
 def check_claims(claims: list | None, level: str, sources: list[dict] | None,
                  run_dir: Path | None, out: list[Finding], skipped: list[str]) -> None:
     """R17 varje 'belagt' har ett citat som finns i källtexten, R18 registrets källor och
@@ -524,56 +639,16 @@ def check_claims(claims: list | None, level: str, sources: list[dict] | None,
             out.append(Finding(MUST, "R18 register-format", f"registrets rad {i}",
                                "Varje rad ska vara ett objekt."))
             continue
-        cid = str(c.get("id") or f"rad {i}")
-        place = f"register {cid}"
-        status = c.get("status")
-        nums = c.get("sources")
-        problems = []
-        if not (c.get("claim") or "").strip():
-            problems.append("påståendet saknas")
-        if status not in CLAIM_STATUSES:
-            problems.append(f"status {status!r} är inte en av {', '.join(CLAIM_STATUSES)}")
-        if c.get("read_level") not in READ_LEVELS:
-            problems.append(f"läsnivå {c.get('read_level')!r} är okänd")
-        if not isinstance(nums, list) or not nums or not all(isinstance(n, int) for n in nums):
-            problems.append("källor ska vara en icke-tom lista med nummer")
-            nums = []
+        place = f"register {c.get('id') or f'rad {i}'}"
+        problems, nums = _claim_format_problems(c)
         if problems:
             out.append(Finding(MUST, "R18 register-format", place, "; ".join(problems).capitalize() + "."))
         if sources is None:
             continue
-        unknown = [n for n in nums if n not in by_n]
-        if unknown:
-            out.append(Finding(MUST, "R18 register-kallor", place,
-                               f"Källorna {_numlist(unknown)} finns inte i underlaget."))
         known = [by_n[n] for n in nums if n in by_n]
-        if known and c.get("read_level") in READ_RANK:
-            best = max(READ_RANK.get(s.get("read_level"), 0) for s in known)
-            if READ_RANK[c["read_level"]] > best:
-                out.append(Finding(MUST, "R18 register-lasniva", place,
-                                   f"Påståendet anger läsnivå {c['read_level']}, men källorna är bara "
-                                   "lästa på lägre nivå. Ange den läsnivå som faktiskt lästs."))
-        if status == "belagt":
-            quote = (c.get("quote") or "").strip()
-            if not quote:
-                out.append(Finding(MUST, "R17 register-citat", place,
-                                   "Påståendet är \"belagt\" men saknar citat. Lägg till ett ordagrant "
-                                   "citat eller ändra status."))
-            elif known:
-                for s in known:
-                    if s["n"] not in haystacks:
-                        haystacks[s["n"]] = source_haystack(s, run_dir)
-                if not any(quote_found(quote, haystacks[s["n"]]) for s in known):
-                    out.append(Finding(MUST, "R17 register-citat", place,
-                                       f"Citatet \"{quote[:60]}\" finns inte i källtexten eller "
-                                       f"sammanfattningen för {_numlist([s['n'] for s in known])}. "
-                                       "Kopiera citatet ordagrant eller ändra status."))
-        if known and _CONVERGENCE_RE.search(c.get("claim") or ""):
-            countries = {cc for s in known for cc in s.get("country_codes") or []}
-            if len(countries) < 2:
-                out.append(Finding(MUST, "R19 geografi", place,
-                                   f"Påståendet anger geografisk konvergens, men källornas metadata visar "
-                                   f"{len(countries)} land. Stryk konvergensen."))
+        out.extend(_claim_source_findings(c, place, nums, by_n, known))
+        out.extend(_claim_quote_findings(c, place, known, haystacks, run_dir))
+        out.extend(_claim_convergence_findings(c, place, known))
     if sources is None:
         skipped.append("R17–R19: källtexter saknas, bara registrets format kontrollerat.")
 

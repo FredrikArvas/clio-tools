@@ -45,9 +45,13 @@ import yaml
 
 sys.path.insert(0, str(Path(__file__).parent))
 
+import passage_selector as ps  # noqa: E402
+import read_scope as rsc  # noqa: E402
 import report_lint as rl  # noqa: E402
 import source_model as sm  # noqa: E402
-from claude_runner import MODEL_ANALYST, MODEL_ANALYST_QUICK, ClaudeResult, run_claude  # noqa: E402
+from claude_runner import (  # noqa: E402
+    MODEL_ANALYST, MODEL_ANALYST_QUICK, ClaudeResult, max_output_tokens, run_claude,
+)
 
 # ── Configuration ─────────────────────────────────────────────────────────────
 
@@ -70,7 +74,18 @@ MARK_REPORT = "<<<RAPPORT>>>"
 MARK_REGISTER = "<<<REGISTER>>>"
 MARK_END = "<<<SLUT>>>"
 
-EXCERPT_BUDGET_CHARS = 240_000     # totalt för alla fulltextutdrag i prompten
+# Fulltext i analytikerns prompt (passage_selector). Opus 5.5 har 1M tokens kontext
+# (≈ 2,5M tecken); 1M tecken text (≈ 400k tokens) lämnar plats för uppgift, sammanfattningar,
+# föregående utkast vid revision och svaret. Kan sänkas med miljövariabeln.
+ANALYST_TEXT_BUDGET = int(os.environ.get("CLIO_RESEARCH_ANALYST_TEXT_CHARS", 1_000_000))
+QUICK_TEXT_BUDGET = int(os.environ.get("CLIO_RESEARCH_QUICK_TEXT_CHARS", 300_000))   # snabb: Sonnet
+# Revisionen ser fulltext bara för fokuskällorna (citerade i föregående utkast, nämnda i kraven
+# eller nya sedan dess); övriga visas med metadata och sammanfattning. Sänker Opus-förbrukningen
+# per revision från ~470k till ~150–200k tokens (021 delbar, 2026-12-24).
+REVISION_TEXT_BUDGET = int(os.environ.get("CLIO_RESEARCH_REVISION_TEXT_CHARS", 400_000))
+REVISION_CACHE = "02_passages_rev.json"
+NOT_IN_REVISION = ("TEXT: visas inte i revisionen (källan citeras inte i föregående utkast och nämns "
+                   "inte i kraven). Använd den inte för nya påståenden om dess innehåll.")
 PROMPT_ROLES = ("direkt", "analogi", "bakgrund")
 STANCES = ("stödjer", "neutral", "avvisar")
 CODE_SECTIONS = ("metod", "källförteckning", "bilagor")
@@ -103,7 +118,8 @@ class Draft:
     def response_meta(self) -> dict:
         usage = (self.result.usage if self.result else {}) or {}
         return {"complete": self.complete, "output_tokens": usage.get("output_tokens", 0),
-                "stop_reason": usage.get("stop_reason")}
+                "stop_reason": usage.get("stop_reason"),
+                "ceiling": max_output_tokens(self.result.model if self.result else None)}
 
 
 # ── Underlag ──────────────────────────────────────────────────────────────────
@@ -175,8 +191,30 @@ def _by_level(table: dict, level: str):
     return table.get(level, table.get("default"))
 
 
-def source_block(src: dict, excerpt_chars: int) -> str:
-    """Ett källblock i prompten: metadata, läsnivå, sammanfattning, citat och utdrag."""
+def text_budget(level: str) -> int:
+    return QUICK_TEXT_BUDGET if level == "snabb" else ANALYST_TEXT_BUDGET
+
+
+def queries_for(view: dict) -> list[str]:
+    """Huvudfrågan och delfrågorna, i den ordning passage_selector märker dem (A, B …)."""
+    return [view["question"]] + list(view["subquestions"])
+
+
+def select_texts(run_dir: Path, view: dict, sources: list[dict], embed_fn="default",
+                 budget: int | None = None, cache_name: str = ps.CACHE_FILE) -> dict:
+    """Urvalet ur kallor/ för analytikern (sparas i 02_passages.json)."""
+    try:
+        return ps.select_for_sources(run_dir, sources, queries_for(view),
+                                     budget or text_budget(view["level"]), embed_fn=embed_fn,
+                                     cache_name=cache_name)
+    except OSError as exc:
+        log.warning("Fulltexterna kunde inte läsas, bara sammanfattningar används: %s", exc)
+        return {}
+
+
+def source_block(src: dict, selection: "ps.Selection | None" = None, text: bool = True) -> str:
+    """Ett källblock i prompten: metadata, läsnivå, sammanfattning, citat och text
+    (hela texten eller märkta utdrag ur kallor/)."""
     n = src["n"]
     src = {k: (" ".join(v.split()) if isinstance(v, str) and k not in ("abstract",) else v)
            for k, v in src.items()}
@@ -204,15 +242,23 @@ def source_block(src: dict, excerpt_chars: int) -> str:
         lines += [f"- \"{q['text']}\" ({q.get('where') or 'plats ej angiven'})" for q in quotes]
     fetch = src.get("fetch") or {}
     excerpt = (fetch.get("excerpt") or "").strip()
-    if excerpt and excerpt_chars > 0:
-        shown = excerpt[:excerpt_chars]
+    if not text:
+        if src.get("text_path") or excerpt:
+            lines.append(NOT_IN_REVISION)
+    elif selection is not None:
+        lines.append(ps.render_text_block(selection))
+    elif excerpt:
         total = fetch.get("chars") or len(excerpt)
-        lines += [f"Utdrag ur fulltexten ({len(shown)} av {total} tecken):", "<<<UTDRAG", shown, "UTDRAG>>>"]
+        lines += [f"UTDRAG ur fulltexten: {len(excerpt)} av {total} tecken (början och slutet; "
+                  "den sparade texten kunde inte läsas). Det som inte visas har du inte läst.",
+                  "<<<TEXT", excerpt, "TEXT>>>"]
     return "\n".join(lines)
 
 
-def build_prompts(view: dict, sources: list[dict], prompts: dict) -> tuple[str, str]:
-    """Systemprompt och användarprompt för första utkastet."""
+def build_prompts(view: dict, sources: list[dict], prompts: dict,
+                  selections: dict | None = None, focus: set[int] | None = None) -> tuple[str, str]:
+    """Systemprompt och användarprompt för första utkastet. `selections` är urvalet ur
+    kallor/ ({n: passage_selector.Selection}); utan det används fetch.excerpt."""
     level = view["level"]
     stance_values = '"stödjer" | "neutral" | "avvisar"' if view["hypothesis"] else "null"
     system = "\n\n".join(p for p in (
@@ -235,9 +281,15 @@ def build_prompts(view: dict, sources: list[dict], prompts: dict) -> tuple[str, 
         register_rule=prompts["register_rule"][level],
     ).strip()
 
-    with_text = [s for s in sources if (s.get("fetch") or {}).get("excerpt")]
-    per_source = EXCERPT_BUDGET_CHARS // max(1, len(with_text))
-    blocks = "\n\n".join(source_block(s, per_source) for s in sorted(sources, key=lambda s: s["n"]))
+    selections = selections or {}
+    blocks = "\n\n".join(source_block(s, selections.get(s["n"]), focus is None or s["n"] in focus)
+                         for s in sorted(sources, key=lambda s: s["n"]))
+    full = sum(1 for sel in selections.values() if sel.mode == ps.MODE_FULL)
+    text_note = (f"Texter: {full} källor med HELA TEXTEN och {len(selections) - full} med UTDRAG "
+                 "(märkta i varje block). Övriga källor har bara metadata och sammanfattning.")
+    if focus is not None:
+        text_note += (" Revision: bara källor som föregående utkast citerar, som kraven nämner eller "
+                      "som tillkommit visas med text.")
 
     protocol_lines = [f"Protokoll: {view['id']}", f"Fråga: {view['question']}"]
     if view["title"]:
@@ -256,10 +308,87 @@ def build_prompts(view: dict, sources: list[dict], prompts: dict) -> tuple[str, 
     user = "\n\n".join([
         task,
         "## Protokoll\n\n" + "\n".join(protocol_lines),
-        f"## Källunderlag ({len(sources)} källor)\n\n" + blocks,
+        f"## Källunderlag ({len(sources)} källor)\n\n{text_note}\n\n" + blocks,
         f"Svara nu, med {MARK_REPORT} först och {MARK_END} sist.",
     ])
     return system, user
+
+
+_REF_RE = re.compile(r"\[(\d+(?:\s*[,–-]\s*\d+)*)\]")
+
+
+def _refs(text: str) -> set[int]:
+    """Källnummer i [n], [n, m] och [n–m] (intervall om högst 30)."""
+    out = set()
+    for group in _REF_RE.findall(text or ""):
+        for part in group.split(","):
+            bounds = [b.strip() for b in re.split(r"[–-]", part)]
+            if len(bounds) == 2 and all(b.isdigit() for b in bounds) \
+                    and 0 <= int(bounds[1]) - int(bounds[0]) <= 30:
+                out.update(range(int(bounds[0]), int(bounds[1]) + 1))
+            elif len(bounds) == 1 and bounds[0].isdigit():
+                out.add(int(bounds[0]))
+    return out
+
+
+def revision_focus(sources: list[dict], prev_report: str, prev_register: dict,
+                   requirements: list[str], run_dir: Path | None = None) -> set[int]:
+    """Källor som revisionen ser med text: citerade i föregående rapport eller register,
+    nämnda i kraven, och källor som tillkommit efter första utkastet (motbevisvarvet,
+    granskarens intag) – de har inte funnits i 02_passages.json."""
+    focus = _refs(prev_report) | _refs("\n".join(requirements))
+    focus |= _refs(json.dumps(prev_register or {}, ensure_ascii=False))
+    for claim in (prev_register or {}).get("claims", []) if isinstance(prev_register, dict) else []:
+        if isinstance(claim, dict):
+            focus |= {n for n in claim.get("sources") or [] if isinstance(n, int)}
+    seen = set()
+    if run_dir is not None:
+        try:
+            seen = {int(k) for k in (json.loads((Path(run_dir) / ps.CACHE_FILE).read_text(encoding="utf-8"))
+                                     .get("sources") or {})}
+        except (OSError, ValueError, json.JSONDecodeError):
+            seen = set()
+    for src in sources:
+        rel = (src.get("relevance") or {}).get("why") or ""
+        if src.get("phase_found") == "motbevis" or rel.startswith("Intagen av granskaren") \
+                or (seen and src.get("text_path") and src["n"] not in seen):
+            focus.add(src["n"])
+    known = {s["n"] for s in sources}
+    return focus & known
+
+
+def with_reviewer_scope(run_dir: Path, sources: list[dict], selections: dict, focus: set[int],
+                        requirements: list[str], prev_report: str, previous: int) -> tuple[dict, list[str]]:
+    """Revisionen ser minst granskarens fönster för källorna i kraven och för källor som
+    föregående rapport påstod saknade text (union, inte ersättning). Påståenden om
+    läsomfånget i föregående rapport blir MÅSTE-krav först i listan. `focus` utökas."""
+    reviewer = rsc.latest_review(run_dir, previous)
+    if not reviewer:
+        return selections, requirements
+    sentences = rsc.scope_sentences(prev_report, reviewer)
+    targets = (_refs("\n".join(requirements)) | set(sentences)) & set(reviewer)
+    by_n = {s["n"]: s for s in sources}
+    selections = dict(selections)
+    widened = []
+    for n in sorted(targets):
+        src = by_n.get(n)
+        if src is None:
+            continue
+        try:
+            text = ps.read_body(run_dir, src)
+        except OSError:
+            text = ""
+        merged = rsc.merge_windows(n, text, selections.get(n), reviewer[n].get("windows") or [])
+        if merged is not None:
+            if selections.get(n) is None or merged.shown_chars > selections[n].shown_chars:
+                widened.append(n)
+            selections[n] = merged
+            focus.add(n)
+    conflicts = rsc.scope_conflicts(prev_report, reviewer, selections)
+    if widened or conflicts:
+        log.info("[S2] revision v%d: granskarens utdrag tillagda för %s; %d krav om läsomfånget",
+                 previous + 1, widened, len(conflicts))
+    return selections, conflicts + list(requirements)
 
 
 def build_revision_prompt(base_user: str, previous: int, requirements: list[str],
@@ -443,7 +572,8 @@ def render_appendix(view: dict, sources: list[dict], filtered: list[dict], cited
     lines += ["", "### Granskade källor som inte användes", ""]
     if rows:
         lines += ["| Nr | Titel | Skäl |", "|---|---|---|"]
-        lines += [f"| {n} | {_cell(t)} | {_cell(why)} |" for n, t, why in sorted(rows)]
+        rows.sort(key=lambda r: (r[0] is None, r[0] or 0, str(r[1] or "")))   # bortsorterade på likhet saknar n
+        lines += [f"| {n if n is not None else '-'} | {_cell(t)} | {_cell(why)} |" for n, t, why in rows]
     else:
         lines.append("Alla källor i underlaget används.")
     return "\n".join(lines) + "\n"
@@ -504,9 +634,24 @@ def _write_draft(run_dir: Path, version: int, view: dict, result: ClaudeResult, 
     return draft
 
 
+def _saved_response(run_dir: Path, version: int, model: str) -> ClaudeResult | None:
+    """Ett komplett sparat svar för utkastet (02_response_v<k>.txt med slutmarkör) när utkastet
+    inte skrevs klart, t.ex. efter ett avbrott i Python efter modellanropet. Återupptaget S2
+    behöver då inte anropa modellen igen."""
+    raw = Path(run_dir) / f"02_response_v{version}.txt"
+    draft = Path(run_dir) / f"02_draft_v{version}.md"
+    if draft.exists() or not raw.exists():
+        return None
+    text = raw.read_text(encoding="utf-8")
+    if MARK_REPORT not in text or MARK_END not in text:
+        return None
+    log.info("Återanvänder sparat svar %s (inget nytt modellanrop)", raw.name)
+    return ClaudeResult("ok", text=text, model=model, message="sparat svar återanvänt")
+
+
 def analyse(run_dir: Path, protocol: dict, runner: Callable = run_claude, version: int = 1,
             sources: list[dict] | None = None, prompts: dict | None = None,
-            today: str | None = None) -> Draft:
+            today: str | None = None, embed_fn="default") -> Draft:
     """Första utkastet: prompt ur protokoll och underlag, ett anrop, delat och sparat."""
     run_dir = Path(run_dir)
     view = protocol_view(protocol)
@@ -515,14 +660,18 @@ def analyse(run_dir: Path, protocol: dict, runner: Callable = run_claude, versio
     filtered = load_filtered(run_dir)
     today = today or date.today().isoformat()
     model = MODEL_BY_LEVEL[view["level"]]
-    system, user = build_prompts(view, sources, prompts)
-    result = runner(ROLE, user, model, run_dir, system_prompt=system)
+    result = _saved_response(run_dir, version, model)
+    if result is None:
+        selections = select_texts(run_dir, view, sources, embed_fn)
+        rsc.save_shown(run_dir, rsc.SHOWN_FILE, version, selections)
+        system, user = build_prompts(view, sources, prompts, selections)
+        result = runner(ROLE, user, model, run_dir, system_prompt=system)
     return _write_draft(run_dir, version, view, result, sources, filtered, model, prompts, today)
 
 
 def revise(run_dir: Path, protocol: dict, requirements: list[str], previous: int,
            runner: Callable = run_claude, sources: list[dict] | None = None,
-           prompts: dict | None = None, today: str | None = None) -> Draft:
+           prompts: dict | None = None, today: str | None = None, embed_fn="default") -> Draft:
     """Nytt utkast (previous + 1) som åtgärdar kravlistan. Läser föregående svar ur
     02_response_v<previous>.txt."""
     run_dir = Path(run_dir)
@@ -537,9 +686,17 @@ def revise(run_dir: Path, protocol: dict, requirements: list[str], previous: int
         prev_report, prev_register, _, _ = parse_response(raw)
     except ResponseError:
         prev_report, prev_register = raw, {}
-    system, user = build_prompts(view, sources, prompts)
+    focus = revision_focus(sources, prev_report, prev_register, requirements, run_dir)
+    selections = select_texts(run_dir, view, [s for s in sources if s["n"] in focus], embed_fn,
+                              budget=REVISION_TEXT_BUDGET, cache_name=REVISION_CACHE)
+    selections, requirements = with_reviewer_scope(run_dir, sources, selections, focus, requirements,
+                                                   prev_report, previous)
+    rsc.save_shown(run_dir, rsc.SHOWN_FILE, previous + 1, selections)
+    system, user = build_prompts(view, sources, prompts, selections, focus=focus)
     user = build_revision_prompt(user, previous, requirements, prev_report, prev_register, prompts)
-    result = runner(ROLE, user, model, run_dir, system_prompt=system)
+    result = _saved_response(run_dir, previous + 1, model)
+    if result is None:
+        result = runner(ROLE, user, model, run_dir, system_prompt=system)
     return _write_draft(run_dir, previous + 1, view, result, sources, filtered, model, prompts, today)
 
 

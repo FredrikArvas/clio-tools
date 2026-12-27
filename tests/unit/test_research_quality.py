@@ -226,3 +226,15 @@ def test_legacy_score_all_keeps_main_py_fields_without_keyword_scoring():
     # Äldre anropare sorterar på poängen och räknar med den.
     sorted(raw, key=lambda s: s.get("credibility_score", 0))
     assert cs.score_all(raw, raw) is raw
+
+
+def test_coarse_filter_keeps_source_close_to_a_sub_question():
+    def emb(texts):
+        out = []
+        for t in texts:
+            out.append([1.0, 0.0] if ("pandemi" in t.lower()) else [0.0, 1.0])
+        return out
+    sources = [sm.from_raw_hit({"title": "Pandemin och UFO-rapporter", "database": "openalex", "external_id": "W1"})]
+    kept, dropped = rf.coarse_filter(sources, "Hur klassificeras UAP?", embed_fn=emb,
+                                     sub_questions=["Påverkar pandemi rapporteringen?"])
+    assert kept and kept[0]["_axis_similarity"] == [0.0, 1.0] and kept[0]["relevance"]["similarity"] == 0.0

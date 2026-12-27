@@ -11,7 +11,11 @@ laddas in i `claude -p`-sessionerna:
         01_sources.md/.json   insamling
         02_draft_vN.md        utkast (alla versioner sparas)
         03_refcheck_vN.md     deterministisk referenskontroll
-        03_review_vN.md       granskning
+        03_refcheck_vN.json   samma, maskinläsbar (kravlistan)
+        03_review_vN.md/.json granskning (S3b)
+        03_requirements_vN.json  kravlistan som skickade utkast N tillbaka till S2
+        03_counter.md/.json   motbevisvarvet (B15, delbar)
+        04_delivery.json      leveransen (Word, kopia, Qdrant)
         final.md / final.docx
         run.log               steg, status och token-förbrukning
 
@@ -38,12 +42,13 @@ STATE_FILE = "state.json"
 LOG_FILE   = "run.log"
 MAX_REVISION_ROUNDS = 2
 
-STEPS = ("S1_collect", "S2_analyse", "S3a_refcheck", "S3b_review", "S4_deliver")
+STEPS = ("S1_collect", "S2_analyse", "S2_manual", "S3a_refcheck", "S3b_review", "S4_deliver")
 
 STATUSES = (
     "inbox", "collecting", "analysing", "reviewing", "revising",
-    "ready_for_human", "delivered", "needs_human", "paused_limit",
+    "ready_for_human", "delivered", "needs_human", "paused_limit", "paused_auth",
 )
+PAUSED = ("paused_limit", "paused_auth")
 
 log = logging.getLogger(__name__)
 
@@ -57,7 +62,10 @@ class RunState:
     status: str = "inbox"
     current_step: str = STEPS[0]
     draft_version: int = 0
-    revision_round: int = 0
+    revision_round: int = 0          # rapportkontrollens revisioner (per granskningsvarv)
+    review_round: int = 0            # revisioner efter S3a/S3b
+    counter_done: bool = False       # motbevisvarvet (B15) kört
+    manual_draft: int | None = None  # version som en människa reviderat (--manual-draft)
     paused_step: str | None = None
     started: str = field(default_factory=lambda: _now())
     updated: str = field(default_factory=lambda: _now())
@@ -118,10 +126,11 @@ def set_status(state: RunState, status: str, step: str | None = None, note: str 
     state.history.append({"at": _now(), "status": status, "step": state.current_step, "note": note})
 
 
-def mark_paused(state: RunState, message: str) -> None:
-    """Prenumerationsgräns nådd: kom ihåg steget så att nästa körning fortsätter där."""
+def mark_paused(state: RunState, message: str, status: str = "paused_limit") -> None:
+    """Prenumerationsgräns (paused_limit) eller kontofel (paused_auth): kom ihåg steget så att
+    nästa körning fortsätter där."""
     state.paused_step = state.current_step
-    set_status(state, "paused_limit", note=message)
+    set_status(state, status, note=message)
 
 
 def resume(state: RunState) -> str:
@@ -144,8 +153,9 @@ def record_usage(state: RunState, run_dir: Path, step: str, model: str, usage: d
     state.usage["input_tokens"] += input_tokens
     state.usage["output_tokens"] += output_tokens
     state.usage["cost_usd"] = round(state.usage["cost_usd"] + cost_usd, 4)
+    cached = int(usage.get("cache_read_input_tokens", 0))
     append_run_log(run_dir, f"{step}  {model}  in={input_tokens}  out={output_tokens}  "
-                            f"ref_usd={cost_usd:.4f}")
+                            f"ref_usd={cost_usd:.4f}" + (f"  cache_läst={cached}" if cached else ""))
 
 
 # ── Versioned artefacts ───────────────────────────────────────────────────────

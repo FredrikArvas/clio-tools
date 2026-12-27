@@ -48,7 +48,7 @@ class RelevanceError(ValueError):
 # ── Steg 1: grovsållning ──────────────────────────────────────────────────────
 
 def coarse_filter(sources: list[dict], question: str, min_similarity: float = MIN_SIMILARITY,
-                  embed_fn=None) -> tuple[list[dict], list[dict]]:
+                  embed_fn=None, sub_questions: list[str] | None = None) -> tuple[list[dict], list[dict]]:
     """Grovsålla källor (i källformatet) på likhet med frågan.
 
     Sätter `relevance.similarity` på varje källa. Källor under gränsen får
@@ -62,6 +62,9 @@ def coarse_filter(sources: list[dict], question: str, min_similarity: float = MI
         question:       Frågeställningen i klartext.
         min_similarity: Gräns för cosinuslikhet.
         embed_fn:       Funktion `list[str] -> list[list[float]]`; standard är Ollama bge-m3.
+        sub_questions:  Delfrågorna. Likheten mot varje delfråga sparas tillfälligt i
+                        `_axis_similarity` (huvudfrågan först) för kandidattakets kvot per
+                        delfråga; gränsen gäller den högsta likheten över frågorna.
 
     Returns:
         (behållna, bortsorterade)
@@ -69,8 +72,9 @@ def coarse_filter(sources: list[dict], question: str, min_similarity: float = MI
     if not sources:
         return [], []
     embed_fn = embed_fn or embed
+    axes = [question] + [q for q in (sub_questions or []) if q]
     try:
-        vectors = embed_fn([question] + [_source_text(s) for s in sources])
+        vectors = embed_fn(axes + [_source_text(s) for s in sources])
     except Exception as e:
         logger.warning("[relevance_filter] Embedding misslyckades (%s) – ingen grovsållning gjord, "
                        "similarity lämnas tom för %d källor", e, len(sources))
@@ -79,13 +83,16 @@ def coarse_filter(sources: list[dict], question: str, min_similarity: float = MI
         return list(sources), []
 
     kept, dropped = [], []
-    for src, vec in zip(sources, vectors[1:]):
-        sim = round(_cosine(vectors[0], vec), 4)
+    for src, vec in zip(sources, vectors[len(axes):]):
+        sims = [round(_cosine(a, vec), 4) for a in vectors[:len(axes)]]
+        sim = sims[0]
         src["relevance"]["similarity"] = sim
-        if sim < min_similarity:
+        if len(axes) > 1:
+            src["_axis_similarity"] = sims
+        if max(sims) < min_similarity:
             src["filtered"] = {
                 "stage": "likhet",
-                "reason": f"Likhet {sim:.2f} med frågan, under gränsen {min_similarity:.2f}.",
+                "reason": f"Likhet {max(sims):.2f} med frågan och delfrågorna, under gränsen {min_similarity:.2f}.",
             }
             dropped.append(src)
         else:
@@ -131,26 +138,8 @@ def parse_verdicts(reply) -> list[dict]:
     return data
 
 
-def apply_verdicts(sources: list[dict], reply) -> tuple[list[dict], list[dict]]:
-    """Ta emot relevansbedömningen och flytta felträffarna.
-
-    Varje källa måste ha fått exakt en bedömning. Är svaret ogiltigt ändras ingen
-    källa. Felträffar får `filtered = {"stage": "relevans", "reason": why}` och
-    behåller sitt `n`.
-
-    Args:
-        sources: Källor enligt source_model, alla med `n`.
-        reply:   Modellens svar: lista (eller text med en JSON-lista) av
-                 `{"n": 3, "role": "direkt | analogi | bakgrund | felträff", "why": "en mening"}`.
-
-    Returns:
-        (behållna till 01_sources.json, felträffar till 01_filtered.json)
-
-    Raises:
-        RelevanceError: med en rad per fel i svaret.
-    """
-    verdicts = parse_verdicts(reply)
-    by_n = {src.get("n"): src for src in sources}
+def _verdict_problems(verdicts: list, by_n: dict) -> tuple[list[str], dict[int, dict]]:
+    """Fel i modellens bedömningar, och bedömningarna per källnummer (första vinner)."""
     problems: list[str] = []
     if None in by_n:
         problems.append("en eller flera källor saknar n")
@@ -178,6 +167,30 @@ def apply_verdicts(sources: list[dict], reply) -> tuple[list[dict], list[dict]]:
     missing = sorted(n for n in by_n if n is not None and n not in seen)
     if missing:
         problems.append("bedömning saknas för n=" + ", ".join(str(n) for n in missing))
+    return problems, seen
+
+
+def apply_verdicts(sources: list[dict], reply) -> tuple[list[dict], list[dict]]:
+    """Ta emot relevansbedömningen och flytta felträffarna.
+
+    Varje källa måste ha fått exakt en bedömning. Är svaret ogiltigt ändras ingen
+    källa. Felträffar får `filtered = {"stage": "relevans", "reason": why}` och
+    behåller sitt `n`.
+
+    Args:
+        sources: Källor enligt source_model, alla med `n`.
+        reply:   Modellens svar: lista (eller text med en JSON-lista) av
+                 `{"n": 3, "role": "direkt | analogi | bakgrund | felträff", "why": "en mening"}`.
+
+    Returns:
+        (behållna till 01_sources.json, felträffar till 01_filtered.json)
+
+    Raises:
+        RelevanceError: med en rad per fel i svaret.
+    """
+    verdicts = parse_verdicts(reply)
+    by_n = {src.get("n"): src for src in sources}
+    problems, seen = _verdict_problems(verdicts, by_n)
     if problems:
         raise RelevanceError(problems)
 
@@ -198,7 +211,7 @@ def apply_verdicts(sources: list[dict], reply) -> tuple[list[dict], list[dict]]:
     return kept, mismatches
 
 
-# ── Äldre flöde (R1.x, main.py) ───────────────────────────────────────────────
+# ── Äldre flöde (R1.x, legacy/legacy_main.py) ───────────────────────────────────────────────
 
 def filter_by_relevance(sources: list[dict], question: str, top_n: int = DEFAULT_TOP_N) -> list[dict]:
     """Filtrera råträffar till de top_n mest lika frågan. Används av R1.x-flödet.

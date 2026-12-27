@@ -38,6 +38,7 @@ Filer:
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -87,17 +88,19 @@ class SourceError(ValueError):
         super().__init__(f"Ogiltig {label}: " + "; ".join(self.problems))
 
 
+def make_source_id(title: str, year: int | None, doi: str | None) -> str:
+    """Deterministisk sha256-baserad source_id för deduplicering av råträffar."""
+    key = f"{(title or '').lower().strip()}|{year or ''}|{(doi or '').lower().strip()}"
+    return hashlib.sha256(key.encode()).hexdigest()[:16]
+
+
 # ── Råträff → källa ───────────────────────────────────────────────────────────
 
-def from_raw_hit(raw: dict) -> dict:
-    """Gör om en rå connectorträff till en källa enligt kontraktet.
-
-    Källan får inget `n` (sätts av `assign_numbers`) och ingen relevansroll (sätts
-    efter insamlarmodellens bedömning). Läsnivån speglar vad träffen faktiskt
-    innehåller: en sammanfattning eller bara en titel.
+def _raw_hit_identity(raw: dict) -> tuple[str, str, str | None, str | None, str]:
+    """Titel, databas, DOI, sammanfattning och externt id ur en råträff.
 
     Raises:
-        SourceError: om träffen saknar titel eller databas.
+        SourceError: om titel, databas eller något id saknas.
     """
     problems = []
     title = _clean(raw.get("title"))
@@ -114,6 +117,20 @@ def from_raw_hit(raw: dict) -> dict:
     external_id = _clean(raw.get("external_id")) or doi or _clean(raw.get("source_id"))
     if not external_id:
         raise SourceError(["varken external_id, doi eller source_id finns i råträffen"], "råträff")
+    return title, database, doi, abstract, external_id
+
+
+def from_raw_hit(raw: dict) -> dict:
+    """Gör om en rå connectorträff till en källa enligt kontraktet.
+
+    Källan får inget `n` (sätts av `assign_numbers`) och ingen relevansroll (sätts
+    efter insamlarmodellens bedömning). Läsnivån speglar vad träffen faktiskt
+    innehåller: en sammanfattning eller bara en titel.
+
+    Raises:
+        SourceError: om träffen saknar titel eller databas.
+    """
+    title, database, doi, abstract, external_id = _raw_hit_identity(raw)
 
     return {
         "n": None,
@@ -215,20 +232,9 @@ def validate_source(source: dict, complete: bool = True) -> None:
         raise SourceError(problems, label)
 
 
-def _source_problems(src: dict, complete: bool) -> list[str]:
-    if not isinstance(src, dict):
-        return [f"källan är inte ett objekt utan {type(src).__name__}"]
-
+def _identity_problems(src: dict, complete: bool) -> list[str]:
+    """Nummer, id, titel, författare, år, adresser, källtyp, länder och institutioner."""
     p: list[str] = []
-    for name in REQUIRED_FIELDS:
-        if name not in src:
-            p.append(f"{name} saknas")
-    for name in src:
-        if name not in REQUIRED_FIELDS and name not in OPTIONAL_FIELDS:
-            p.append(f"okänt fält: {name}")
-    if p:
-        return p
-
     n = src["n"]
     if n is None:
         if complete:
@@ -256,7 +262,12 @@ def _source_problems(src: dict, complete: bool) -> list[str]:
         p.append(f"country_codes måste vara en lista med tvåställiga landskoder (versaler), fick {codes!r}")
     if not _is_str_list(src["institutions"]):
         p.append("institutions måste vara en lista med strängar")
+    return p
 
+
+def _reading_problems(src: dict) -> list[str]:
+    """Läsnivå, läsnotering och sökväg till texten hänger ihop."""
+    p: list[str] = []
     level = src["read_level"]
     if level not in READ_LEVELS:
         p.append(f"read_level {level!r} är inte en av {', '.join(READ_LEVELS)}")
@@ -272,7 +283,26 @@ def _source_problems(src: dict, complete: bool) -> list[str]:
         p.append("read_level fulltext kräver text_path")
     if level == "sammanfattning" and path is None and not _is_text(src["abstract"]):
         p.append("read_level sammanfattning kräver abstract eller text_path")
+    return p
 
+
+def _source_problems(src: dict, complete: bool) -> list[str]:
+    if not isinstance(src, dict):
+        return [f"källan är inte ett objekt utan {type(src).__name__}"]
+
+    p: list[str] = []
+    for name in REQUIRED_FIELDS:
+        if name not in src:
+            p.append(f"{name} saknas")
+    for name in src:
+        if name not in REQUIRED_FIELDS and name not in OPTIONAL_FIELDS:
+            p.append(f"okänt fält: {name}")
+    if p:
+        return p
+
+    p.extend(_identity_problems(src, complete))
+    p.extend(_reading_problems(src))
+    level = src["read_level"]
     p.extend(_quote_problems(src["quotes"]))
     p.extend(_relevance_problems(src["relevance"], complete))
     p.extend(_quality_problems(src["quality"], level))
