@@ -13,6 +13,7 @@ Innehåller:
 Importeras av main.py. Använder helpers.py för rena hjälpfunktioner.
 """
 import logging
+import os
 import re
 import uuid
 from pathlib import Path
@@ -58,6 +59,37 @@ _SSF_PERMISSION_MATRIX: dict = {
 
 # ── Mailhantering ─────────────────────────────────────────────────────────────
 
+def _is_forensic_sender(mail_item) -> bool:
+    """True om avsändaren är FORENSIC_SENDER (psykrag)."""
+    forensic_sender = os.environ.get("FORENSIC_SENDER", "").strip().lower()
+    return bool(forensic_sender) and _extract_email(mail_item.sender).lower() == forensic_sender
+
+
+def _handle_forensic_mail(mail_item, config, dry_run: bool):
+    """Routar mail från FORENSIC_SENDER till forensic_handler (RAG-coachen)."""
+    import forensic_handler
+    if not dry_run:
+        state.save_mail(
+            message_id=mail_item.message_id,
+            account=mail_item.account,
+            sender=mail_item.sender,
+            subject=mail_item.subject,
+            body=mail_item.body,
+            date_received=mail_item.date_received,
+            status=state.STATUS_NEW,
+            action="FORENSIC_RAG",
+            thread_id=mail_item.message_id,
+            in_reply_to=getattr(mail_item, "in_reply_to", None),
+        )
+    try:
+        forensic_handler.handle_forensic_query(mail_item, config, dry_run=dry_run)
+    except Exception as e:
+        logger.error(f"[forensic] Fel vid hantering av {mail_item.message_id}: {e}", exc_info=True)
+    finally:
+        if not dry_run:
+            state.update_status(mail_item.message_id, state.STATUS_SENT)
+
+
 def process_mail(mail_item, config, dry_run: bool = False):
     """Klassificerar och hanterar ett inkommande mail."""
     if state.is_seen(mail_item.message_id):
@@ -69,6 +101,12 @@ def process_mail(mail_item, config, dry_run: bool = False):
         logger.warning(
             f"Hoppar över internt systemmail (tag i ämnesrad): {subject[:80]}"
         )
+        return
+
+    # psykrag: mail från FORENSIC_SENDER går direkt till RAG-coachen
+    if _is_forensic_sender(mail_item):
+        logger.info(f"[forensic] Routar mail från {_short(mail_item.sender, 40)} till forensic_handler")
+        _handle_forensic_mail(mail_item, config, dry_run)
         return
 
     # `help`-kommandot är öppet för alla avsändare
