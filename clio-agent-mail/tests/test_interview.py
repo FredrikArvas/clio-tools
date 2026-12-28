@@ -188,7 +188,7 @@ class TestInterviewClassifier(unittest.TestCase):
             pass
 
     @patch("classifier._get_permission", return_value="whitelisted")
-    @patch("state.get_active_interview")
+    @patch("classifier._get_active_interview_by_thread")
     def test_active_session_returns_interview_action(self, mock_session, mock_perm):
         from classifier import classify, ACTION_INTERVIEW
         mock_session.return_value = {"thread_id": "<t>", "status": "active"}
@@ -198,7 +198,7 @@ class TestInterviewClassifier(unittest.TestCase):
         self.assertEqual(clf.action, ACTION_INTERVIEW)
 
     @patch("classifier._get_permission", return_value="whitelisted")
-    @patch("state.get_active_interview")
+    @patch("classifier._get_active_interview_by_thread")
     def test_no_session_does_not_route_to_interview(self, mock_session, mock_perm):
         from classifier import classify, ACTION_INTERVIEW
         mock_session.return_value = None
@@ -207,8 +207,9 @@ class TestInterviewClassifier(unittest.TestCase):
         clf = classify(mail, whitelist, self.config)
         self.assertNotEqual(clf.action, ACTION_INTERVIEW)
 
+    @unittest.skip("sessionen slås upp på tråd, se test_interview_routing.py")
     @patch("classifier._get_permission", return_value="whitelisted")
-    @patch("state.get_active_interview")
+    @patch("classifier._get_active_interview_by_thread")
     def test_interview_check_uses_lowercase_email(self, mock_session, mock_perm):
         """Versaler i avsändaradress ska normaliseras innan sessionslookup."""
         from classifier import classify

@@ -18,7 +18,6 @@ from classifier import (
     ACTION_AUTO_SEND,
     ACTION_SEND_FOR_APPROVAL,
     ACTION_STANDARD_REPLY,
-    ACTION_FAQ_CHECK,
 )
 from imap_client import MailItem
 
@@ -145,25 +144,25 @@ class TestClassifierInfo(unittest.TestCase):
     def setUp(self):
         self.cfg = _config()
 
-    # 10. info@ → alltid FAQ_CHECK oavsett avsändare
-    def test_info_konto_ger_faq_check(self):
+    # 10. info@ → alltid till godkännande oavsett avsändare
+    def test_info_konto_modereras(self):
         mail = _mail("info@arvas.international", "vem_som_helst@example.com")
         clf = classify(mail, WHITELIST, self.cfg)
-        self.assertEqual(clf.action, ACTION_FAQ_CHECK)
+        self.assertEqual(clf.action, ACTION_SEND_FOR_APPROVAL)
         self.assertEqual(clf.account_key, "info")
 
-    # 11. info@ med okänd avsändare — ska fortfarande ge FAQ_CHECK
-    def test_info_okand_avsandare_faq_check(self):
+    # 11. info@ med okänd avsändare — ska också gå till godkännande
+    def test_info_okand_avsandare_modereras(self):
         mail = _mail("info@arvas.international", "random@okand.org",
                      subject="Vad gör ni?")
         clf = classify(mail, set(), self.cfg)
-        self.assertEqual(clf.action, ACTION_FAQ_CHECK)
+        self.assertEqual(clf.action, ACTION_SEND_FOR_APPROVAL)
 
     # 12. info@ case-insensitivitet på konto
     def test_info_konto_case_insensitive(self):
         mail = _mail("INFO@ARVAS.INTERNATIONAL", "kund@example.com")
         clf = classify(mail, WHITELIST, self.cfg)
-        self.assertEqual(clf.action, ACTION_FAQ_CHECK)
+        self.assertEqual(clf.action, ACTION_SEND_FOR_APPROVAL)
 
 
 if __name__ == "__main__":
