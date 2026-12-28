@@ -8,7 +8,7 @@ Körs på servern. Skill: `/odoo-acceptans`.
 ```bash
 cd ~/19.0/clio-tools/clio-odoo-acceptans
 python3 make_acceptance.py --db DB                      # torrkörning (standard)
-python3 make_acceptance.py --db DB --run [--replace] [--url URL]
+python3 make_acceptance.py --db DB --run [--replace] [--suffix _t1] [--url URL]
 python3 -m pytest tests -q
 ```
 
@@ -51,8 +51,8 @@ docker exec odoo19-odoo-1 odoo neutralize --config /etc/odoo/odoo.conf -d DB_acc
 
 ## Öppna punkter
 
-- **clio-konton** i några databaser får i dag slumpat lösenord som alla andra.
-  Beslut saknas.
+- **clio-bot** behåller lösenordet (beslut 2026-12-28), så att synkjobben kan
+  provas mot kopian. Övriga clio-konton får slumpat lösenord.
 - **Externa integrationer i egna moduler** (t.ex. `gsf_jubileum`, `clio_reco`,
   `clio_food_recipe`) stängs inte av av `neutralize`. Skriptet listar
   parameternamnen som behöver granskas.

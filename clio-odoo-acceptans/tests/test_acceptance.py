@@ -23,15 +23,23 @@ KEEP = ("boss@example.test",)
 @pytest.mark.parametrize("login", ["admin", "Boss@Example.test", "svc-uap-harvest", "svc_x"])
 def test_kept_logins(login):
     assert san.is_kept(login, KEEP)
+    assert san.is_kept("clio-bot@example.com", KEEP)
 
 
-@pytest.mark.parametrize("login", ["clio@arvas.international", "admin2", "portal@x.se", ""])
+@pytest.mark.parametrize("login", ["clio@arvas.international", "clio-bot2@x.se", "admin2", "portal@x.se", ""])
 def test_scrambled_logins(login):
     assert not san.is_kept(login, KEEP)
 
 
 def test_target_name_adds_suffix():
     assert acc.target_name("aiab") == "aiab_acc"
+    assert acc.target_name("gsf", "_t1") == "gsf_t1"
+    for source, suffix in (("gsf_t1", "_acc"), ("gsf", ""), ("gsf", "_prod")):
+        try:
+            acc.target_name(source, suffix)
+        except acc.AcceptanceError:
+            continue
+        raise AssertionError((source, suffix))
 
 
 @pytest.mark.parametrize("name", ["aiab_acc", "a; DROP", "../etc", "-x", ""])

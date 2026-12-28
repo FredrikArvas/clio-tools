@@ -3,7 +3,7 @@ make_acceptance.py
 Gör en acceptanstestkopia (<db>_acc) av en Odoo 19-databas. Körs på servern.
 
 Usage:
-    python3 make_acceptance.py --db DB [--run] [--replace] [--url URL]
+    python3 make_acceptance.py --db DB [--run] [--replace] [--suffix _t1] [--url URL]
 
 Default: torrkörning (bara läsningar). --run skapar kopian, --replace tillåter
 att en befintlig <db>_acc raderas först.
@@ -23,7 +23,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from sanitize import RESULT_PREFIX, TARGET_SUFFIX, is_kept
+from sanitize import RESULT_PREFIX, TARGET_PATTERN, TARGET_SUFFIX, is_kept
 
 ODOO_CONTAINER = "odoo19-odoo-1"
 DB_CONTAINER = "odoo19-db-1"
@@ -81,13 +81,15 @@ def load_keep_logins() -> tuple:
     return logins
 
 
-def target_name(source: str) -> str:
+def target_name(source: str, suffix: str = TARGET_SUFFIX) -> str:
     """Validerar källan och returnerar målnamnet."""
     if not DB_NAME_PATTERN.match(source):
         raise AcceptanceError(f"ogiltigt databasnamn: {source!r}")
-    if source.endswith(TARGET_SUFFIX):
-        raise AcceptanceError(f"källan {source!r} är redan en acceptanskopia")
-    return source + TARGET_SUFFIX
+    if re.search(TARGET_PATTERN, source):
+        raise AcceptanceError(f"källan {source!r} är redan en testkopia")
+    if not re.fullmatch(TARGET_PATTERN, suffix):
+        raise AcceptanceError(f"ogiltigt suffix: {suffix!r}")
+    return source + suffix
 
 
 def _database_info(user: str, name: str) -> tuple:
@@ -106,9 +108,9 @@ def _configured_databases() -> list:
     return [] if raw in ("", "False") else [name.strip() for name in raw.split(",")]
 
 
-def preflight(source: str) -> dict:
+def preflight(source: str, suffix: str = TARGET_SUFFIX) -> dict:
     """Läsande kontroller. Returnerar det som resten av körningen behöver."""
-    target = target_name(source)
+    target = target_name(source, suffix)
     user = _run(["docker", "exec", DB_CONTAINER, "printenv", "POSTGRES_USER"]).strip()
     info = _database_info(user, source)
     if not info:
@@ -236,6 +238,7 @@ def _parse_arguments(argv: list) -> argparse.Namespace:
     parser.add_argument("--db", required=True, help="Källdatabas (prod)")
     parser.add_argument("--run", action="store_true", help="Kör skarpt (default: torrkörning)")
     parser.add_argument("--replace", action="store_true", help="Radera befintlig <db>_acc")
+    parser.add_argument("--suffix", default=TARGET_SUFFIX, help="_acc (standard) eller _t1, _t2 ...")
     parser.add_argument("--url", default="", help="web.base.url för kopian")
     return parser.parse_args(argv)
 
@@ -257,7 +260,7 @@ def main(argv: list = None) -> int:
     args = _parse_arguments(argv)
     try:
         keep_logins = load_keep_logins()
-        plan = preflight(args.db)
+        plan = preflight(args.db, args.suffix)
         kept, scrambled = describe_users(plan, keep_logins)
         print(f"{plan['source']} -> {plan['target']}")
         print(f"Behåller lösenordet: {', '.join(kept) or '(inga)'}")

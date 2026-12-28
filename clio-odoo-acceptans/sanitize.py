@@ -7,13 +7,18 @@ Körs ENDAST mot en databas vars namn slutar på _acc.
 """
 
 import json
+import re
 import secrets
 import uuid
 
 RESULT_PREFIX = "##CLIO##"
 TARGET_SUFFIX = "_acc"
+# Tillåtna kopienamn: <db>_acc eller testdatabas <db>_t1, _t2 ...
+TARGET_PATTERN = r"_(acc|t[0-9]+)$"
 ALWAYS_KEPT = "admin"
 KEEP_PREFIX = "svc"
+# Botkontot som synkjobben loggar in med. Bara namnet före @, repot är publikt.
+KEEP_BOT = "clio-bot"
 DUMMY_MAIL_SERVER = "neutralization - disable emails"
 
 
@@ -21,7 +26,8 @@ def is_kept(login: str, keep_logins: tuple) -> bool:
     """Sant för konton som behåller lösenord och övriga inloggningsvägar."""
     lowered = (login or "").strip().lower()
     named = {name.lower() for name in (ALWAYS_KEPT, *keep_logins)}
-    return lowered in named or lowered.startswith(KEEP_PREFIX)
+    return (lowered in named or lowered.startswith(KEEP_PREFIX)
+            or lowered.split("@")[0] == KEEP_BOT)
 
 
 def _rows(cr, query: str, params: tuple = ()) -> list:
@@ -122,8 +128,8 @@ def _secret_parameter_names(cr) -> list:
 def sanitize(env, keep_logins: tuple, base_url: str = "") -> dict:
     """Byter lösenord, stänger övriga vägar in och verifierar. Committar vid OK."""
     cr = env.cr
-    if not cr.dbname.endswith(TARGET_SUFFIX):
-        raise RuntimeError(f"vägrar: {cr.dbname!r} slutar inte på {TARGET_SUFFIX}")
+    if not re.search(TARGET_PATTERN, cr.dbname):
+        raise RuntimeError(f"vägrar: {cr.dbname!r} matchar inte {TARGET_PATTERN}")
 
     users = _rows(cr, "SELECT id, login, active FROM res_users ORDER BY login")
     kept = [(login, active) for _, login, active in users if is_kept(login, keep_logins)]
