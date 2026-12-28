@@ -448,6 +448,17 @@ def get_active_interview(participant_email: str, db_path=None) -> dict | None:
         return dict(row) if row else None
 
 
+def get_interview_by_thread(thread_id: str, db_path=None) -> dict | None:
+    """Returnerar aktiv intervjusession för en given tråd, eller None."""
+    with get_connection(db_path) as conn:
+        row = conn.execute(
+            """SELECT * FROM interview_sessions
+               WHERE thread_id = ? AND status = ?""",
+            (thread_id, INTERVIEW_STATUS_ACTIVE),
+        ).fetchone()
+        return dict(row) if row else None
+
+
 def stop_interview_session(thread_id: str, db_path=None):
     """Markerar en intervjusession som avslutad."""
     now = datetime.now(timezone.utc).isoformat()

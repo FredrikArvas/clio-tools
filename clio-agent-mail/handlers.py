@@ -584,6 +584,7 @@ def _handle_self_query(mail_item, clf, config, dry_run: bool):
                     to_addr=out.to_addr,
                     subject=out.subject,
                     body=out.body,
+                    message_id=out.message_id or None,
                 )
             state.update_status(mail_item.message_id, state.STATUS_SENT)
     else:

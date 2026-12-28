@@ -97,15 +97,23 @@ def _get_permission(sender_email: str, account_key: str, config) -> str:
 
 def _get_active_interview_by_thread(mail_item) -> dict | None:
     """
-    Returnerar aktiv intervjusession om mailets tråd matchar — annars None.
-    Kollar både thread_id och in_reply_to mot interview_sessions.thread_id.
+    Returnerar aktiv intervjusession om mailet svarar i intervjuns tråd och
+    kommer från den intervjuade — annars None.
+
+    Avsändaren måste stämma: intervjusvar skickas utan moderering, så den som
+    fått tråden vidarebefordrad ska inte kunna svara in i den.
     """
-    thread_id   = getattr(mail_item, "thread_id", None)
-    in_reply_to = getattr(mail_item, "in_reply_to", None)
-    return (
-        _state.get_interview_by_thread(thread_id) or
-        _state.get_interview_by_thread(in_reply_to)
+    thread_id = _state.resolve_thread_id(
+        getattr(mail_item, "in_reply_to", ""),
+        getattr(mail_item, "references", ""),
     )
+    if not thread_id:
+        return None
+    session = _state.get_interview_by_thread(thread_id)
+    sender = extract_sender_email(mail_item.sender).lower()
+    if session and session["participant_email"] == sender:
+        return session
+    return None
 
 
 def classify(mail_item, whitelist: set, config) -> Classification:
