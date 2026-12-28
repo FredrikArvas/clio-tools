@@ -83,6 +83,19 @@ medvetet saknar bevakning läggs i `systemkarta.ignore:`; en container vars vers
 på tjänsten i registret så att den räknas som bevakad. `VWATCH_REPO_ROOT` pekar ut repot för modullistan (default: föräldern
 till modulen).
 
+## Windows-datorer (`winget_checks.py`, `winget_receive.py`, `client/`)
+
+Varje dator skickar dagligen utskriften från `winget upgrade`; fynden hamnar på samma göralista. Inget
+uppgraderas automatiskt. Tyst i mer än 7 dagar ger punkten `winget_stale`. Windows Update och pip ingår inte.
+
+Ny dator (kräver Tailscale, winget och OpenSSH-klienten):
+1. Kopiera mappen `client/` till datorn och kör `install-winget-report.ps1 -HostName <namn>`.
+2. Lägg den utskrivna raden i `~/.ssh/authorized_keys` på servern. `command=…,restrict` gör att nyckeln
+   bara kan lämna en rapport och att servern, inte datorn, bestämmer datornamnet.
+3. Provkör: `Start-ScheduledTask -TaskName "Clio winget-rapport"`.
+
+Sluta bevaka en dator: ta bort nyckelraden och `data/winget/<namn>.json`.
+
 ## Gotchas
 
 - **Flytande taggar** (`qdrant:latest`, `pwpush:latest`) säger inget — versionen läses alltid från tjänsten/labeln.

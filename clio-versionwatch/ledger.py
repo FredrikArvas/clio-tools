@@ -16,6 +16,7 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 
 import report
+import winget_checks
 from assess import Assessment
 from versions import Finding
 
@@ -33,6 +34,8 @@ ACTIONS = {
     "os_reboot": "Starta om servern och lås upp hemligheterna efteråt.",
     "os_driver": "Drivrutinsbyte enligt GORALISTA.md, avsnitt 4.",
     "os_sealed": "Kör clio-unseal.ps1 från din dator.",
+    "winget": "Uppdatera med winget upgrade på datorn.",
+    "winget_stale": "Kontrollera uppgiften Clio winget-rapport på datorn.",
     "dependabot_alert": "Uppgradera paketet till den fixade versionen.",
     "dependabot_pr": "Granska och slå ihop eller stäng PR:en.",
     "git_behind": "git pull --ff-only på servern, när lokala ändringar är utredda.",
@@ -46,6 +49,7 @@ CATEGORIES = {
     "dependabot_alert": "säkerhet", "os_apt": "säkerhet", "os_sealed": "säkerhet",
     "update": "uppgradering", "stale": "uppgradering", "eol": "uppgradering", "os_eol": "uppgradering",
     "os_driver": "uppgradering", "os_reboot": "uppgradering",
+    "winget": "uppgradering", "winget_stale": "drift",
     "major": "bevakning", "next_branch": "bevakning",
     "dependabot_pr": "beroenden", "pip": "beroenden",
     "drift": "drift", "git_behind": "drift", "probe_error": "drift",
@@ -103,6 +107,8 @@ def scope_of(finding: Finding, pip_envs: set[str]) -> str:
         return "dependabot"
     if kind in _OS_ROWS:
         return kind
+    if kind in ("winget", "winget_stale"):
+        return f"winget:{service}"
     if kind in ("drift", "major"):
         return kind
     if kind == "git_behind":
@@ -127,6 +133,7 @@ def checked_scopes(registry: dict, findings: list[Finding], overview: list[str],
         scopes.add("major")
     if not inventory_errors:
         scopes.add("drift")
+    scopes |= {f"winget:{host}" for host in winget_checks.fresh_hosts(overview)}
     for kind, (prefix, proof) in _OS_ROWS.items():
         if any(row.strip().startswith(prefix) and proof in row for row in overview):
             scopes.add(kind)

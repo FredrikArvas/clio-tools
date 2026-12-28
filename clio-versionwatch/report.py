@@ -23,6 +23,8 @@ SECTIONS = (
     ("os_apt", "Ubuntu — väntande uppdateringar"),
     ("os_driver", "NVIDIA-drivrutin"),
     ("os_eol", "Ubuntu — supportslut"),
+    ("winget", "Datorer — program att uppdatera"),
+    ("winget_stale", "Datorer — rapport uteblir"),
     ("git_behind", "Git-checkout ligger efter"),
     ("pip", "Python-beroenden"),
     ("probe_error", "Kontroller som misslyckades"),
@@ -47,7 +49,7 @@ def severity(finding: Finding, assessments: dict[str, Assessment]) -> str:
         return "hög" if ", 0 säkerhet" not in finding.title and "varav 0 säkerhet" not in finding.title else "låg"
     if kind in ("os_eol", "eol"):
         return "hög" if "har passerat" in finding.title else "medel"
-    if kind in ("os_reboot", "stale", "probe_error", "drift"):
+    if kind in ("os_reboot", "stale", "probe_error", "drift", "winget_stale"):
         return "medel"
     return "låg"
 
@@ -86,7 +88,7 @@ def _render_finding(finding: Finding, assessments: dict[str, Assessment]) -> lis
         lines.append(f"  Brådska: {found.urgency}. {found.summary}")
         if found.action:
             lines.append(f"  Åtgärd: {found.action}")
-    if finding.detail and finding.kind in ("pip", "stale", "dependabot_alert", "os_apt", "os_driver", "os_reboot", "os_sealed"):
+    if finding.detail and finding.kind in ("pip", "stale", "dependabot_alert", "os_apt", "os_driver", "os_reboot", "os_sealed", "winget"):
         lines.extend(f"  {line}" for line in finding.detail.split("\n"))
     if finding.url:
         lines.append(f"  {finding.url}")
