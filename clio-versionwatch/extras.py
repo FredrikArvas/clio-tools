@@ -2,6 +2,7 @@
 extras.py — kontroller som inte är "tjänst mot uppströmsrelease".
 
     git_behind     serverns git-checkout ligger efter origin (`git fetch` + räkna commits)
+    python_image   testbildens Python (Dockerfile) skiljer sig från serverns venv
     pip_outdated   Python-paket med nyare huvudversion i en venv (rapporteras högst en gång i veckan)
 
 Båda går via injicerbart `run`, och ändrar aldrig något i arbetskatalogen (fetch uppdaterar bara refs).
@@ -10,13 +11,16 @@ Båda går via injicerbart `run`, och ändrar aldrig något i arbetskatalogen (f
 from __future__ import annotations
 
 import json
+import re
 from datetime import date
+from pathlib import Path
 from typing import Callable
 
 from probes import ProbeError, run_command
 from versions import BUMP_MAJOR, Finding, compare, parse_version
 
 PIP_MAX_LISTED = 15
+REPO_ROOT = Path(__file__).resolve().parent.parent
 
 
 def git_behind(name: str, path: str, branch: str, run: Callable = run_command) -> list[Finding]:
@@ -31,6 +35,24 @@ def git_behind(name: str, path: str, branch: str, run: Callable = run_command) -
     return [Finding("git_behind", name, f"git_behind:{name}:{head}",
                     f"{name}: {behind} commit(s) efter origin/{branch} (origin är {head})",
                     detail=f"{behind} commits", remind_days=3)]
+
+
+def python_image(name: str, python: str, dockerfile: str, run: Callable = run_command,
+                 root: Path = REPO_ROOT) -> list[Finding]:
+    """Ersätter Dependabots spärrade Python-höjningar: säg till när servern och testbilden går isär."""
+    try:
+        server = run([python, "-c", "import sys; print('%d.%d' % sys.version_info[:2])"]).strip()
+        image = re.search(r"^FROM python:(\d+\.\d+)", (root / dockerfile).read_text(encoding="utf-8"), re.M)
+        if not image:
+            raise ValueError(f"ingen 'FROM python:X.Y' i {dockerfile}")
+    except (ProbeError, OSError, ValueError) as exc:
+        return [Finding("probe_error", name, f"probe_error:{name}:python",
+                        f"{name}: Python-jämförelsen misslyckades ({exc})")]
+    if image.group(1) == server:
+        return []
+    return [Finding("drift", name, f"drift:pyimage:{name}",
+                    f"{dockerfile} har Python {image.group(1)} men {name} har {server}: ändra FROM-raden",
+                    remind_days=14)]
 
 
 def pip_key(name: str, today: date) -> str:

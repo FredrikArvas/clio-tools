@@ -67,3 +67,11 @@ updates:
       day: "monday"
     labels:
       - "dependencies"
+    # Testbilden (Dockerfile.test) följer serverns Python, inte senaste release. Dependabot får därför inte
+    # höja huvud- eller delversion. Omprövning sker på händelse: versionwatch rapporterar i dagsmailet när
+    # serverns venv har en annan Python än Dockerfile.test (extras.python_image).
+    ignore:
+      - dependency-name: "python"
+        update-types:
+          - "version-update:semver-major"
+          - "version-update:semver-minor"

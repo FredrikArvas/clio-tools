@@ -148,6 +148,8 @@ def collect(registry: dict, today: date, only: str | None = None,
             behind = next((f.detail for f in found if f.kind == "git_behind"), "i fas med origin")
             overview.append(f"  {repo['name']:<26}{'git':<16}{behind}")
         for env in registry.get("python_envs", []):
+            if env.get("dockerfile"):
+                findings.extend(extras.python_image(env["name"], env["python"], env["dockerfile"]))
             key = extras.pip_key(env["name"], today)
             if state is not None and not force and not state_mod.is_due(state, key, 7, now or datetime.now()):
                 overview.append(f"  {env['name']:<26}{'pip':<16}kontrollerad denna vecka")

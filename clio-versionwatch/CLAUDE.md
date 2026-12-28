@@ -47,6 +47,7 @@ Verifierat 2026-12-22: alla probes ger version på EliteDesk; endoflife.date sak
 | `stale` | rullande bygge > `max_age_days` efter grenen (Odoo) | 30 dagar |
 | `next_branch` | ny huvudgren uppströms (Odoo 20.0) | 90 dagar |
 | `git_behind` | serverns checkout ligger efter origin | 3 dagar |
+| `drift` (`pyimage`) | `Dockerfile.test` har annan Python än serverns venv (Dependabot spärrad för python) | 14 dagar |
 | `pip` | Python-paket med ny huvudversion (max 1 gång/vecka) | 7 dagar |
 | `os_apt` | väntande apt-paket (säkerhet → 3 dagar, annars 7), `os_checks.py` | 3/7 dagar |
 | `os_reboot` | omstart krävs | 3 dagar |
