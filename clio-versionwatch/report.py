@@ -88,7 +88,7 @@ def _render_finding(finding: Finding, assessments: dict[str, Assessment]) -> lis
         lines.append(f"  Brådska: {found.urgency}. {found.summary}")
         if found.action:
             lines.append(f"  Åtgärd: {found.action}")
-    if finding.detail and finding.kind in ("pip", "stale", "dependabot_alert", "os_apt", "os_driver", "os_reboot", "os_sealed", "winget"):
+    if finding.detail and finding.kind in ("pip", "stale", "dependabot_alert", "os_apt", "os_driver", "os_reboot", "os_sealed"):
         lines.extend(f"  {line}" for line in finding.detail.split("\n"))
     if finding.url:
         lines.append(f"  {finding.url}")

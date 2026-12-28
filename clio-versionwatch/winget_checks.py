@@ -27,6 +27,8 @@ SHOW_PACKAGES = 60
 ROW_PREFIX = "Dator "
 _RULE = re.compile(r"^-{20,}$")
 _COLUMNS = 5   # namn, id, version, tillgänglig, källa (rubrikerna följer Windows språk)
+# Id:t kommer från datorn och hamnar i ett kommando som klistras in: bara ofarliga tecken godtas.
+_SAFE_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._+-]*$")
 
 
 def _visible(line: str) -> str:
@@ -68,6 +70,14 @@ def is_fix(package: dict) -> bool:
     return bool(old and new) and old.groups() == new.groups()
 
 
+def _line(package: dict) -> str:
+    """Kommandot först så att hela raden kan klistras in i PowerShell; resten är en kommentar."""
+    info = f"{package['name']}: {package['version']} → {package['available']}"
+    if not _SAFE_ID.match(package["id"]):
+        return f"# {info}"
+    return f"winget upgrade --id {package['id']} --exact   # {info}"
+
+
 def load_reports(data_dir: Path = DATA_DIR) -> list[dict]:
     reports = []
     for path in sorted(data_dir.glob("*.json")):
@@ -85,11 +95,11 @@ def load_reports(data_dir: Path = DATA_DIR) -> list[dict]:
 def _updates(host: str, packages: list[dict], fixes: int) -> Finding:
     ids = sorted(f"{p['id']}={p['available']}" for p in packages)
     digest = hashlib.sha1(",".join(ids).encode()).hexdigest()[:8]
-    lines = [f"{p['name']}: {p['version']} → {p['available']}" for p in packages[:SHOW_PACKAGES]]
+    lines = [_line(p) for p in packages[:SHOW_PACKAGES]]
     if len(packages) > SHOW_PACKAGES:
         lines.append(f"(+{len(packages) - SHOW_PACKAGES} till)")
     if fixes:
-        lines.append(f"({fixes} rena rättningar visas inte)")
+        lines.append(f"# {fixes} rena rättningar visas inte; allt på en gång: winget upgrade --all")
     return Finding("winget", host, f"winget:{host}:{digest}",
                    f"Dator {host}: {len(packages)} program att uppdatera",
                    detail="\n".join(lines))

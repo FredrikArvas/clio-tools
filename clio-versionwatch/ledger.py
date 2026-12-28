@@ -157,6 +157,8 @@ def _refresh(item: dict, finding: Finding, assessments: dict[str, Assessment], t
     if assessed or not (unchanged and item["severity"]):
         item["severity"] = report.severity(finding, assessments)
     item.update(title=finding.title, last_seen=today.isoformat(), url=finding.url)
+    if finding.kind == "winget":            # kommandona ska stå i listan varje gång, inte bara när de är nya
+        item["detail"] = finding.detail
 
 
 def _is_gone(item: dict, containers: dict) -> bool:
@@ -222,6 +224,7 @@ def render(ledger: dict, today: date) -> list[str]:
         since = "NY" if age == 0 else f"{age} d"
         lines.append(f"  {report.SEVERITY_MARK.get(item['severity'], '•')} [{since}] {item['title']}")
         lines.append(f"      {item['action']}  ({item['id']})")
+        lines += [f"        {row}" for row in item.get("detail", "").splitlines()]
         if item["notes"]:
             last = item["notes"][-1]
             lines.append(f"      Notering {last['date']}: {last['text']}")

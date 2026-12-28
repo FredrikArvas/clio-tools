@@ -111,3 +111,14 @@ def test_fixes_are_counted_but_not_listed(tmp_path):
     winget_receive.store("laptop", message(table(deno)), datetime(2026, 12, 28), tmp_path)
     findings, overview = winget_checks.check(TODAY, tmp_path)
     assert findings == [] and winget_checks.fresh_hosts(overview) == {"laptop"}
+
+
+def test_list_shows_pasteable_command_and_rejects_unsafe_id(tmp_path):
+    bad = ("Ond", "x;calc", "1.0", "2.0", "winget")
+    winget_receive.store("laptop", message(table(DOCKER, bad)), datetime(2026, 12, 28), tmp_path)
+    findings, overview = winget_checks.check(TODAY, tmp_path)
+    book = {"schema": 1, "items": {}, "runs": []}
+    ledger.update(book, findings, {}, TODAY, ledger.checked_scopes({}, findings, overview, set(), []), set())
+    rows = [row.strip() for row in ledger.render(book, TODAY)]
+    assert any(row.startswith("winget upgrade --id Docker.DockerDesktop --exact   # Docker") for row in rows)
+    assert "# Ond: 1.0 → 2.0" in rows and not any("--id x;calc" in row for row in rows)
