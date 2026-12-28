@@ -30,6 +30,9 @@ USER = os.getenv("UAP_HARVEST_USER", "svc-uap-harvest")
 PWD  = get_secret("svc-uap-harvest")
 
 GEIPAN_EXPORT_URL = "https://www.geipan.fr/fr/cnes/export/cas"
+# Reservkälla när geipan.fr är nere: senaste arkivkopian i Wayback Machine.
+# "2id_" ger närmaste (senaste) kopia i originalformat, utan arkivets omskrivningar.
+GEIPAN_ARCHIVE_URL = "https://web.archive.org/web/2id_/" + GEIPAN_EXPORT_URL
 CACHE_PATH = Path("/tmp/geipan_cas.xlsx")
 CACHE_MAX_DAYS = 7
 UA = "clio-uap-research/1.0 (contact: research@arvas.international)"
@@ -86,11 +89,24 @@ def download_xlsx() -> Path:
             print(f"  Anvaender cachad XLSX ({age:.1f} dagar gammal)")
             return CACHE_PATH
     print("  Laddar ned GEIPAN-export ...")
-    req = urllib.request.Request(GEIPAN_EXPORT_URL, headers={"User-Agent": UA})
-    with urllib.request.urlopen(req, timeout=30) as r:
-        CACHE_PATH.write_bytes(r.read())
-    print(f"  Klar ({CACHE_PATH.stat().st_size // 1024} kB)")
+    try:
+        data = fetch_xlsx(GEIPAN_EXPORT_URL)
+    except (OSError, ValueError) as e:
+        print(f"  VARNING: GEIPAN svarar inte ({e}), hämtar arkivkopia ur Wayback")
+        data = fetch_xlsx(GEIPAN_ARCHIVE_URL)
+    CACHE_PATH.write_bytes(data)
+    print(f"  Klar ({len(data) // 1024} kB)")
     return CACHE_PATH
+
+
+def fetch_xlsx(url: str) -> bytes:
+    """Hämtar en XLSX-fil. ValueError om svaret är något annat (t.ex. en felsida)."""
+    req = urllib.request.Request(url, headers={"User-Agent": UA})
+    with urllib.request.urlopen(req, timeout=60) as r:
+        data = r.read()
+    if not data.startswith(b"PK"):
+        raise ValueError(f"svaret från {url} är inte en XLSX-fil")
+    return data
 
 
 def parse_geipan_date(date_str: str, year_int) -> str | None:

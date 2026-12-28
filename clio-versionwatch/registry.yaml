@@ -46,6 +46,11 @@ services:
     probe: {type: docker_exec, container: odoo-neo4j-1, cmd: neo4j --version, regex: '(\d+\.\d+\.\d+)'}
     upstream: {type: endoflife, product: neo4j, cycle: "{major_minor}"}
 
+  - name: Neo4j (odoo19-neo4j-family)
+    context: Separat Neo4j-instans i Odoo 19-stacken (compose-tjänsten neo4j-family)
+    probe: {type: docker_exec, container: odoo19-neo4j-family-1, cmd: neo4j --version, regex: '(\d+\.\d+\.\d+)'}
+    upstream: {type: endoflife, product: neo4j, cycle: "{major_minor}"}
+
   - name: Qdrant
     context: Vektordatabas för RAG (clio-rag, clio-rag-mcp, clio-vigil)
     containers: [qdrant]
