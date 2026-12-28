@@ -89,3 +89,25 @@ def test_ledger_closes_item_only_after_fresh_report(tmp_path):
     assert run([], []) == "open"
     winget_receive.store("laptop", message("Inget att uppdatera."), datetime(2026, 12, 28), tmp_path)
     assert run(*winget_checks.check(TODAY, tmp_path)) == "resolved"
+
+
+@pytest.mark.parametrize("version, available, expected", [
+    ("2.9.8", "2.9.10", True),
+    ("7.2.5 (51704)", "7.2.6 (51800)", True),
+    ("4.68.0", "4.103.0", False),
+    ("161.0", "162.0", False),
+    ("< 3.14.7", "3.15.3", False),
+    ("Unknown", "1.0", False),
+])
+def test_fix_means_same_first_two_parts(version, available, expected):
+    assert winget_checks.is_fix({"version": version, "available": available}) is expected
+
+
+def test_fixes_are_counted_but_not_listed(tmp_path):
+    deno = ("Deno", "DenoLand.Deno", "2.9.8", "2.9.10", "winget")
+    winget_receive.store("laptop", message(table(DOCKER, deno)), datetime(2026, 12, 28), tmp_path)
+    findings, overview = winget_checks.check(TODAY, tmp_path)
+    assert "Deno" not in findings[0].detail and "1 rena rättningar" in findings[0].detail
+    winget_receive.store("laptop", message(table(deno)), datetime(2026, 12, 28), tmp_path)
+    findings, overview = winget_checks.check(TODAY, tmp_path)
+    assert findings == [] and winget_checks.fresh_hosts(overview) == {"laptop"}

@@ -62,6 +62,12 @@ def _rows(lines: list[str], starts: list[int]):
         yield {"name": name, "id": package_id, "version": version, "available": available}
 
 
+def is_fix(package: dict) -> bool:
+    """Ren rättning: de två första versionsleden är oförändrade. Oklara versioner räknas inte som rättning."""
+    old, new = (re.search(r"(\d+)\.(\d+)", package.get(key, "")) for key in ("version", "available"))
+    return bool(old and new) and old.groups() == new.groups()
+
+
 def load_reports(data_dir: Path = DATA_DIR) -> list[dict]:
     reports = []
     for path in sorted(data_dir.glob("*.json")):
@@ -76,12 +82,14 @@ def load_reports(data_dir: Path = DATA_DIR) -> list[dict]:
     return reports
 
 
-def _updates(host: str, packages: list[dict]) -> Finding:
+def _updates(host: str, packages: list[dict], fixes: int) -> Finding:
     ids = sorted(f"{p['id']}={p['available']}" for p in packages)
     digest = hashlib.sha1(",".join(ids).encode()).hexdigest()[:8]
     lines = [f"{p['name']}: {p['version']} → {p['available']}" for p in packages[:SHOW_PACKAGES]]
     if len(packages) > SHOW_PACKAGES:
         lines.append(f"(+{len(packages) - SHOW_PACKAGES} till)")
+    if fixes:
+        lines.append(f"({fixes} rena rättningar visas inte)")
     return Finding("winget", host, f"winget:{host}:{digest}",
                    f"Dator {host}: {len(packages)} program att uppdatera",
                    detail="\n".join(lines))
@@ -100,9 +108,11 @@ def check(today: date, data_dir: Path = DATA_DIR) -> tuple[list[Finding], list[s
                 f"Dator {host}: ingen winget-rapport sedan {received.isoformat()}"))
             overview.append(f"{row}tyst sedan {received.isoformat()}")
             continue
-        if report["packages"]:
-            findings.append(_updates(host, report["packages"]))
-        overview.append(f"{row}{len(report['packages'])} att uppdatera (rapport {received.isoformat()})")
+        shown = [package for package in report["packages"] if not is_fix(package)]
+        fixes = len(report["packages"]) - len(shown)
+        if shown:
+            findings.append(_updates(host, shown, fixes))
+        overview.append(f"{row}{len(shown)} att uppdatera, {fixes} rättningar (rapport {received.isoformat()})")
     return findings, overview
 
 

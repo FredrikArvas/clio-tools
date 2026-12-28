@@ -87,6 +87,7 @@ till modulen).
 
 Varje dator skickar dagligen utskriften från `winget upgrade`; fynden hamnar på samma göralista. Inget
 uppgraderas automatiskt. Tyst i mer än 7 dagar ger punkten `winget_stale`. Windows Update och pip ingår inte.
+Rena rättningar (samma två första versionsled) räknas men listas inte; `winget upgrade` på datorn visar allt.
 
 Ny dator (kräver Tailscale, winget och OpenSSH-klienten):
 1. Kopiera mappen `client/` till datorn och kör `install-winget-report.ps1 -HostName <namn>`.
