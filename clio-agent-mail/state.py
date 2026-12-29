@@ -219,6 +219,16 @@ def get_waiting_mails_for_sender(sender_email: str, db_path=None) -> list:
         return [dict(r) for r in rows]
 
 
+def get_unfinished_mails(action: str, db_path=None) -> list:
+    """Hämtar mail med given action som fortfarande har STATUS_NEW."""
+    with get_connection(db_path) as conn:
+        rows = conn.execute(
+            "SELECT * FROM mail WHERE status = ? AND action = ? ORDER BY id",
+            (STATUS_NEW, action),
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+
 def save_approval(mail_id, draft, approval_message_id=None, fredrik_cc=None, db_path=None):
     """Sparar ett nytt godkännandeärende."""
     now = datetime.now(timezone.utc).isoformat()

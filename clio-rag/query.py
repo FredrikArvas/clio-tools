@@ -73,6 +73,10 @@ Svara på svenska om inte frågan ställs på annat språk.
 # Hjälpfunktioner
 # ---------------------------------------------------------------------------
 
+# Säkerhetstak; anroparen ansvarar för att säga till om något kapas
+ATTACHMENT_TEXT_MAX = 42000
+
+
 def embed_query(text: str) -> list[float]:
     return embed([text])[0]
 
@@ -148,7 +152,7 @@ def ask_claude(
     # Bygg user-meddelandet
     user_parts = [f"Projektdokumentation (RAG):\n\n{context}"]
     if attachment_text:
-        user_parts.append(f"Bifogad fil:\n\n{attachment_text[:4000]}")
+        user_parts.append(f"Bifogad fil:\n\n{attachment_text[:ATTACHMENT_TEXT_MAX]}")
     user_parts.append(f"Fråga: {question}")
     user_content = "\n\n---\n\n".join(user_parts)
 

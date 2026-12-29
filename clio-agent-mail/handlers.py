@@ -82,13 +82,53 @@ def _handle_forensic_mail(mail_item, config, dry_run: bool):
             thread_id=mail_item.message_id,
             in_reply_to=getattr(mail_item, "in_reply_to", None),
         )
+    # Inget finally: avbryts processen (omstart) ska mailet stå kvar som NEW
+    # och tas om av retry_unfinished_forensic_mails().
     try:
         forensic_handler.handle_forensic_query(mail_item, config, dry_run=dry_run)
     except Exception as e:
         logger.error(f"[forensic] Fel vid hantering av {mail_item.message_id}: {e}", exc_info=True)
-    finally:
         if not dry_run:
-            state.update_status(mail_item.message_id, state.STATUS_SENT)
+            state.update_status(mail_item.message_id, state.STATUS_FLAGGED)
+            _send_forensic_failure_notice(mail_item, config)
+        return
+    if not dry_run:
+        state.update_status(mail_item.message_id, state.STATUS_SENT)
+
+
+def _send_forensic_failure_notice(mail_item, config):
+    """Meddelar Fredrik att ett forensic-mail inte besvarades. Inget innehåll citeras."""
+    try:
+        smtp_client.send_email(
+            config=config,
+            from_account_key="clio",
+            to_addr=config.get("mail", "notify_address"),
+            subject="[CLIO-INFO] Forensic-mail kunde inte besvaras",
+            body=(
+                f"Ett mail från {mail_item.sender} ({mail_item.date_received}) "
+                "kunde inte besvaras. Mailet är flaggat och försöks inte igen.\n"
+                "Se journalctl -u clio-mail.service för orsaken."
+            ),
+        )
+    except Exception as e:
+        logger.error(f"[forensic] Kunde inte skicka felnotis: {e}")
+
+
+def retry_unfinished_forensic_mails(config, dry_run: bool = False):
+    """
+    Tar om forensic-mail som avbröts innan de besvarades. Anropas före pollningen,
+    då inget mail är under behandling.
+    """
+    if dry_run:
+        return
+    for mail_data in state.get_unfinished_mails("FORENSIC_RAG"):
+        mail_item = _reconstruct_mail_item(mail_data, config)
+        if not _is_forensic_sender(mail_item):
+            # Avsändaren har tagits bort sedan mailet kom in
+            state.update_status(mail_item.message_id, state.STATUS_FLAGGED)
+            continue
+        logger.warning(f"[forensic] Tar om avbrutet mail {mail_item.message_id}")
+        _handle_forensic_mail(mail_item, config, dry_run)
 
 
 def process_mail(mail_item, config, dry_run: bool = False):

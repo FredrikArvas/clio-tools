@@ -36,10 +36,11 @@ class AttachmentResult:
     error: Optional[str] = None
 
 
-def extract(filepath: str | Path) -> AttachmentResult:
+def extract(filepath: str | Path, limit: int | None = TEXT_LIMIT) -> AttachmentResult:
     """
     Extraherar text eller bilddata ur en bilaga.
     Returnerar AttachmentResult med text eller image_b64 ifyllt.
+    limit: max antal tecken text, None = hela texten.
     """
     path = Path(filepath)
     suffix = path.suffix.lower()
@@ -66,6 +67,8 @@ def extract(filepath: str | Path) -> AttachmentResult:
             result.image_b64, result.image_media_type = _read_image(path, suffix)
         else:
             result.error = f"Format inte stödt: {suffix}"
+        if result.text is not None:
+            result.text = result.text[:limit]
     except ImportError as e:
         result.error = f"Saknar paket: {e} — kör: pip install {_missing_pkg(suffix)}"
         logger.warning(f"[bilagor] {result.error}")
@@ -79,14 +82,14 @@ def extract(filepath: str | Path) -> AttachmentResult:
 # ── Textextraktorer ───────────────────────────────────────────────────────────
 
 def _read_text(path: Path) -> str:
-    return path.read_text(encoding="utf-8", errors="replace")[:TEXT_LIMIT]
+    return path.read_text(encoding="utf-8", errors="replace")
 
 
 def _read_csv(path: Path) -> str:
     text = path.read_text(encoding="utf-8", errors="replace")
     reader = csv.reader(io.StringIO(text))
     rows = ["\t".join(row) for row in reader]
-    return "\n".join(rows)[:TEXT_LIMIT]
+    return "\n".join(rows)
 
 
 def _read_pdf(path: Path) -> str:
@@ -97,13 +100,13 @@ def _read_pdf(path: Path) -> str:
             t = page.extract_text()
             if t:
                 pages.append(t)
-    return "\n\n".join(pages)[:TEXT_LIMIT]
+    return "\n\n".join(pages)
 
 
 def _read_docx(path: Path) -> str:
     from docx import Document
     doc = Document(str(path))
-    return "\n".join(p.text for p in doc.paragraphs if p.text)[:TEXT_LIMIT]
+    return "\n".join(p.text for p in doc.paragraphs if p.text)
 
 
 def _read_excel(path: Path) -> str:
@@ -117,7 +120,7 @@ def _read_excel(path: Path) -> str:
             cells = [str(c) if c is not None else "" for c in row]
             if any(c for c in cells):
                 parts.append("\t".join(cells))
-    return "\n".join(parts)[:TEXT_LIMIT]
+    return "\n".join(parts)
 
 
 def _read_pptx(path: Path) -> str:
@@ -131,7 +134,7 @@ def _read_pptx(path: Path) -> str:
                 texts.append(shape.text_frame.text)
         if texts:
             slides.append(f"[Bild {i}]\n" + "\n".join(texts))
-    return "\n\n".join(slides)[:TEXT_LIMIT]
+    return "\n\n".join(slides)
 
 
 def _read_image(path: Path, suffix: str):
