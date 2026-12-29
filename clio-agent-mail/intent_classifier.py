@@ -29,6 +29,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional
 
+from llm import MODEL_HAIKU
+
 logger = logging.getLogger(__name__)
 
 # ═════════════════════════════════════════════════════════════════════════════
@@ -541,7 +543,7 @@ Definitions:
 Message:
 """
 
-    def __init__(self, api_key: str, model: str = "claude-haiku-4-5"):
+    def __init__(self, api_key: str, model: str = MODEL_HAIKU):
         self.api_key = api_key
         self.model = model
 

@@ -12,13 +12,13 @@ from dataclasses import dataclass
 
 import anthropic
 
+import llm
+
 logger = logging.getLogger(__name__)
 
 CONFIDENCE_HIGH = "high"
 CONFIDENCE_LOW = "low"
 CONFIDENCE_NONE = "none"
-
-MODEL = "claude-sonnet-4-5"
 
 SIGNATURE = """Med vänliga hälsningar
 Clio
@@ -89,12 +89,11 @@ Regler:
 
     try:
         client = _get_client()
-        response = client.messages.create(
-            model=MODEL,
+        text = llm.create_text(
+            client,
             max_tokens=300,
             messages=[{"role": "user", "content": prompt}],
         )
-        text = response.content[0].text.strip()
         return _parse_match_response(text, faq_items)
     except Exception as e:
         logger.error(f"Claude FAQ-matchning misslyckades: {e}")
@@ -168,12 +167,12 @@ Avsluta alltid med denna signatur, exakt som den är:
 {SIGNATURE}"""
 
     client = _get_client()
-    response = client.messages.create(
-        model=MODEL,
+    text = llm.create_text(
+        client,
         max_tokens=800,
         messages=[{"role": "user", "content": prompt}],
     )
-    return response.content[0].text.strip()
+    return text
 
 
 def generate_holding_reply(mail_item, config) -> str:
@@ -202,9 +201,9 @@ Avsluta alltid med denna signatur, exakt som den är:
 {SIGNATURE}"""
 
     client = _get_client()
-    response = client.messages.create(
-        model=MODEL,
+    text = llm.create_text(
+        client,
         max_tokens=400,
         messages=[{"role": "user", "content": prompt}],
     )
-    return response.content[0].text.strip()
+    return text

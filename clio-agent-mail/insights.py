@@ -10,12 +10,11 @@ from datetime import datetime
 
 import anthropic
 
+import llm
 import state
 import notion_data
 
 logger = logging.getLogger(__name__)
-
-MODEL = "claude-sonnet-4-5"
 
 
 def _get_client() -> anthropic.Anthropic:
@@ -69,12 +68,12 @@ Vad bör läggas till i FAQ? Vilka avsändare bör vitlistas? Finns det mönster
 Var konkret och basera allt på datan ovan."""
 
     client = _get_client()
-    response = client.messages.create(
-        model=MODEL,
+    text = llm.create_text(
+        client,
         max_tokens=1500,
         messages=[{"role": "user", "content": prompt}],
     )
-    return response.content[0].text.strip()
+    return text
 
 
 def store_insights_to_notion(insights_text: str, config):

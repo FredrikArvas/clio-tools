@@ -10,10 +10,9 @@ from clio_core.utils import t, set_language
 
 import anthropic
 import attachments as att_module
+import llm
 
 logger = logging.getLogger(__name__)
-
-MODEL = "claude-sonnet-4-5"
 
 SIGNATURE = """Med vänliga hälsningar
 Clio
@@ -122,12 +121,12 @@ Avsluta alltid med denna signatur, exakt som den är:
     content.extend(image_blocks)
 
     client = _get_client()
-    response = client.messages.create(
-        model=MODEL,
+    text = llm.create_text(
+        client,
         max_tokens=1000,
         messages=[{"role": "user", "content": content}],
     )
-    return response.content[0].text.strip()
+    return text
 
 
 def generate_holding_reply_for_unknown(mail_item, config) -> str:
@@ -151,12 +150,12 @@ Avsluta med denna signatur, exakt som den är:
 {SIGNATURE}"""
 
     client = _get_client()
-    response = client.messages.create(
-        model=MODEL,
+    text = llm.create_text(
+        client,
         max_tokens=200,
         messages=[{"role": "user", "content": prompt}],
     )
-    return response.content[0].text.strip()
+    return text
 
 
 def generate_self_query_reply(mail_item, config, knowledge: str = "") -> str:
@@ -177,12 +176,12 @@ Fråga från Fredrik:
 Svara ovanför strecket — ingen signatur behövs."""
 
     client = _get_client()
-    response = client.messages.create(
-        model=MODEL,
+    text = llm.create_text(
+        client,
         max_tokens=1500,
         messages=[{"role": "user", "content": prompt}],
     )
-    return response.content[0].text.strip()
+    return text
 
 
 def generate_interview_reply(mail_item, thread_history: list,
@@ -207,13 +206,13 @@ def generate_interview_reply(mail_item, thread_history: list,
         messages.insert(0, {"role": "user", "content": "[Intervjun startar]"})
 
     client = _get_client()
-    response = client.messages.create(
-        model=MODEL,
+    text = llm.create_text(
+        client,
         max_tokens=800,
         system=system_prompt,
         messages=messages,
     )
-    return response.content[0].text.strip()
+    return text
 
 
 def generate_interview_opener(subject: str, context: str, config) -> str:
@@ -235,12 +234,12 @@ Avsluta med denna signatur, exakt som den är:
 
 {SIGNATURE}"""
     client = _get_client()
-    response = client.messages.create(
-        model=MODEL,
+    text = llm.create_text(
+        client,
         max_tokens=500,
         messages=[{"role": "user", "content": prompt}],
     )
-    return response.content[0].text.strip()
+    return text
 
 
 def generate_standard_reply(mail_item, config) -> str:
@@ -267,9 +266,9 @@ Avsluta med denna signatur, exakt som den är:
 {SIGNATURE}"""
 
     client = _get_client()
-    response = client.messages.create(
-        model=MODEL,
+    text = llm.create_text(
+        client,
         max_tokens=300,
         messages=[{"role": "user", "content": prompt}],
     )
-    return response.content[0].text.strip()
+    return text

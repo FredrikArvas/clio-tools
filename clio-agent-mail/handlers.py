@@ -22,6 +22,7 @@ import state
 import classifier
 import commands
 import smtp_client
+from llm import MODEL_HAIKU
 import notion_data as notion_client
 import faq as faq_module
 import reply as reply_module
@@ -311,7 +312,7 @@ def _run_ssf_intent_gate(
     )
     claude = ClaudeIntentClient(
         api_key=_cfg("claude", "api_key", ""),
-        model=_cfg("intent", "claude_model", "claude-haiku-4-5"),
+        model=_cfg("intent", "claude_model", MODEL_HAIKU),
     )
 
     log_db = Path(__file__).parent / "events.db"

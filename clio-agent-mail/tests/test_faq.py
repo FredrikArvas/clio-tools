@@ -51,6 +51,7 @@ FAQ_ITEMS = [
 def _mock_claude_response(text: str):
     """Bygger ett mock-svar som ser ut som anthropic.messages.create()."""
     mock_content = MagicMock()
+    mock_content.type = "text"
     mock_content.text = text
     mock_response = MagicMock()
     mock_response.content = [mock_content]

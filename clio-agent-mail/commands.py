@@ -24,6 +24,7 @@ import logging
 from dataclasses import dataclass, field
 from datetime import datetime
 
+import llm
 import state
 import notion_data as notion_client
 
@@ -400,7 +401,7 @@ def _cmd_help(mail_item, config) -> CommandResult:
         config
     )
     # Generera hjälptexten på rätt språk med Claude
-    from reply import _get_client, MODEL
+    from reply import _get_client
     client = _get_client()
     prompt = f"""Generate a brief help message (max 15 lines) for a mail-based AI assistant called Clio.
 The user is an external contact, not an admin.
@@ -411,11 +412,11 @@ Include:
 - A link hint: for more help, send subject=/adminhelp (admins only) or reply to any Clio mail
 Keep it warm and brief. No bullet symbols except dashes.
 Do not reveal system internals."""
-    response = client.messages.create(
-        model=MODEL, max_tokens=400,
+    text = llm.create_text(
+        client, max_tokens=400,
         messages=[{"role": "user", "content": prompt}],
     )
-    return CommandResult(response.content[0].text.strip())
+    return CommandResult(text)
 
 
 def _cmd_adminhelp(mail_item, config) -> CommandResult:
@@ -453,7 +454,7 @@ def _cmd_manual(mail_item, config) -> CommandResult:
     sender_email = sender_email.group(0) if sender_email else ""
     lang = _admin_language(sender_email, config)
 
-    from reply import _get_client, MODEL
+    from reply import _get_client
     client = _get_client()
     prompt = f"""Write a complete manual for a mail-based AI assistant called Clio.
 Language: {lang}
@@ -469,11 +470,11 @@ Cover:
    Clio sends opening question, reads full thread history, generates one question at a time.
 Format: clear sections with headers, plain text suitable for email.
 Max 70 lines."""
-    response = client.messages.create(
-        model=MODEL, max_tokens=1800,
+    text = llm.create_text(
+        client, max_tokens=1800,
         messages=[{"role": "user", "content": prompt}],
     )
-    return CommandResult(response.content[0].text.strip())
+    return CommandResult(text)
 
 
 def _cmd_language(mail_item, config) -> CommandResult:
@@ -516,7 +517,7 @@ def _cmd_onboarding(mail_item, config) -> CommandResult:
     )
 
     # Generera välkomstmail
-    from reply import _get_client, MODEL
+    from reply import _get_client
     client = _get_client()
     greeting = f"Dear {name}" if name else "Hello"
     prompt = f"""{greeting},
@@ -531,11 +532,11 @@ Include:
 - That a human (Fredrik at Arvas) oversees responses
 - Tone: professional, warm, concise
 Max 20 lines. No bullet points in first paragraph."""
-    response = client.messages.create(
-        model=MODEL, max_tokens=600,
+    text = llm.create_text(
+        client, max_tokens=600,
         messages=[{"role": "user", "content": prompt}],
     )
-    onboarding_body = response.content[0].text.strip()
+    onboarding_body = text
 
     outbound = OutboundMail(
         to_addr=recipient_email,
@@ -650,7 +651,7 @@ def _cmd_prompt(mail_item, config) -> CommandResult:
     recipient_lang = _detect_language(recipient_email, config)
 
     # Generera mailet
-    from reply import _get_client, MODEL
+    from reply import _get_client
     client = _get_client()
 
     not_found_note = (
@@ -676,11 +677,11 @@ Write a clear, professional email in {recipient_lang}.
 - Do not add a subject line (it will be added separately)
 - Sign as: Clio / Arvas International"""
 
-    response = client.messages.create(
-        model=MODEL, max_tokens=800,
+    text = llm.create_text(
+        client, max_tokens=800,
         messages=[{"role": "user", "content": prompt}],
     )
-    email_body = response.content[0].text.strip()
+    email_body = text
 
     proj_names = " + ".join(p["name"] for p in matched_projs)
     subject = f"{primary['name']} — {instruction[:40].rstrip()}"

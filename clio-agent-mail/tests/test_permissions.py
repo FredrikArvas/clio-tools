@@ -211,7 +211,7 @@ class TestInterviewSummarize(unittest.TestCase):
             {"direction": "inbound",  "body": "Jag har arbetat i 12 år.", "date_received": "2026-04-27T10:00:00"},
         ]
         fake_resp = MagicMock()
-        fake_resp.content = [MagicMock(text="Carl har lång IT-erfarenhet.")]
+        fake_resp.content = [MagicMock(type="text", text="Carl har lång IT-erfarenhet.")]
         mock_anthropic_cls.return_value.messages.create.return_value = fake_resp
 
         import clio_service
@@ -243,7 +243,7 @@ class TestInterviewSummarize(unittest.TestCase):
             {"direction": "inbound", "body": "Svar på fråga.", "date_received": "2026-04-27T10:00:00"},
         ]
         fake_resp = MagicMock()
-        fake_resp.content = [MagicMock(text="Sammanfattning.")]
+        fake_resp.content = [MagicMock(type="text", text="Sammanfattning.")]
         mock_anthropic_cls.return_value.messages.create.return_value = fake_resp
 
         import clio_service

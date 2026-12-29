@@ -40,6 +40,7 @@ sys.path.insert(0, str(ROOT_DIR))
 
 from imap_client import MailItem
 import commands as cmd_module
+import llm
 
 logger = logging.getLogger(__name__)
 
@@ -284,15 +285,14 @@ def _route_mail_interview_close_and_summarize(data: dict) -> dict:
     try:
         import anthropic
         client = anthropic.Anthropic(api_key=os.getenv("ANTHROPIC_API_KEY", ""))
-        response = client.messages.create(
-            model="claude-sonnet-4-6",
+        summary = llm.create_text(
+            client,
             max_tokens=1500,
             messages=[{
                 "role": "user",
                 "content": f"{prompt}\n\nDeltagare: {participant}\n\nDialog:\n\n" + "\n\n".join(dialog_parts),
             }],
         )
-        summary = response.content[0].text
     except Exception as e:
         logger.error(f"close_and_summarize Claude-fel: {e}", exc_info=True)
         return {"ok": False, "error": f"Claude-fel: {e}"}
@@ -386,15 +386,15 @@ def _route_mail_interview_summarize(data: dict) -> dict:
     try:
         import anthropic
         client = anthropic.Anthropic(api_key=os.getenv("ANTHROPIC_API_KEY", ""))
-        response = client.messages.create(
-            model="claude-sonnet-4-6",
+        text = llm.create_text(
+            client,
             max_tokens=1024,
             messages=[{
                 "role": "user",
                 "content": f"{prompt}\n\nDialog:\n\n" + "\n\n".join(dialog_parts),
             }],
         )
-        return {"ok": True, "text": response.content[0].text}
+        return {"ok": True, "text": text}
     except Exception as e:
         logger.error(f"interview/summarize failed: {e}", exc_info=True)
         return {"ok": False, "error": str(e)}

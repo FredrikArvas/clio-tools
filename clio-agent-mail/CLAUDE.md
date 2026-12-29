@@ -66,7 +66,8 @@ Inkorg → klassificering → svarsförslag genereras →
   Tom lista = alla kodord tillåtna
 - **state.db**: SQLite-databas för mail-state (läst, besvarad, pending godkännande).
   Rör inte direkt — använd `state.py`-API
-- **Modellkonstanter**: använd `MODEL_SONNET` / `MODEL_HAIKU` från config, aldrig hårdkodade strängar
+- **Modellkonstanter**: använd `MODEL_SONNET` / `MODEL_HAIKU` från `llm.py`, aldrig hårdkodade strängar.
+  Sonnet-anrop går via `llm.create_text()` (hanterar tänkandeblock och avkortade svar)
 - **Bilagor**: hanteras via `attachments.py`, sparas i `attachments/`-katalogen
 
 ---
