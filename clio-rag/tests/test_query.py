@@ -142,3 +142,19 @@ def test_forensic_collection_has_its_own_prompt():
     system = client.return_value.messages.create.call_args.kwargs["system"]
     assert "sakkunnig" in system
 
+
+
+# ---------------------------------------------------------------------------
+# ask_claude: kapade svar
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("stop_reason, is_warned", [("max_tokens", True), ("end_turn", False)])
+def test_cut_answer_is_reported(stop_reason, is_warned):
+    import query
+
+    message = MagicMock(stop_reason=stop_reason, content=[MagicMock(text="svar")])
+    with patch("query.anthropic.Anthropic") as client:
+        client.return_value.messages.create.return_value = message
+        answer = query.ask_claude("fråga", "underlag", max_tokens=10)
+    assert (query.TRUNCATED_WARNING in answer) is is_warned
+    assert client.return_value.messages.create.call_args.kwargs["max_tokens"] == 10

@@ -45,6 +45,7 @@ class MailItem:
     attachments: List[AttachmentMeta] = field(default_factory=list)
     in_reply_to: str = ""
     references: str = ""
+    skipped_attachments: List[str] = field(default_factory=list)  # format som inte sparas
 
 
 # ── Hjälpfunktioner ───────────────────────────────────────────────────────────
@@ -111,6 +112,21 @@ def _folder_name(msg, date_prefix: str, short_id: str = "") -> str:
     return base
 
 
+def _attachment_filename(raw: str) -> str:
+    """Avkodar ett MIME-kodat filnamn och gör det säkert att spara."""
+    decoded = "".join(
+        p.decode(enc or "utf-8", errors="replace") if isinstance(p, bytes) else p
+        for p, enc in decode_header(raw)
+    )
+    return _safe_filename(decoded)
+
+
+def _skipped_attachments(msg) -> List[str]:
+    """Namnen på bilagor som har ett format som inte sparas."""
+    names = [_attachment_filename(p.get_filename()) for p in msg.walk() if p.get_filename()]
+    return [n for n in names if Path(n).suffix.lower() not in SUPPORTED_EXTENSIONS]
+
+
 def _save_attachments(msg, attachments_dir: Path, message_id: str) -> List[AttachmentMeta]:
     """
     Extraherar och sparar bilagor från ett e-postmeddelande.
@@ -140,13 +156,7 @@ def _save_attachments(msg, attachments_dir: Path, message_id: str) -> List[Attac
         if not filename:
             continue  # inte en bilaga
 
-        # Avkoda filnamn om det är MIME-kodat
-        decoded_parts = decode_header(filename)
-        filename = "".join(
-            p.decode(enc or "utf-8", errors="replace") if isinstance(p, bytes) else p
-            for p, enc in decoded_parts
-        )
-        filename = _safe_filename(filename)
+        filename = _attachment_filename(filename)
 
         suffix = Path(filename).suffix.lower()
         if suffix not in SUPPORTED_EXTENSIONS:
@@ -304,6 +314,7 @@ def fetch_unseen(config, account_key: str) -> list:
                     to_addresses=_extract_addresses(_get_header(msg, "To")),
                     cc_addresses=_extract_addresses(_get_header(msg, "CC")),
                     attachments=saved_attachments,
+                    skipped_attachments=_skipped_attachments(msg),
                     in_reply_to=_get_header(msg, "In-Reply-To").strip(),
                     references=_get_header(msg, "References").strip(),
                 ))

@@ -17,6 +17,8 @@ openpyxl>=3.1.0         # Excel-generering och -läsning (build_library_excel)
 # ── clio-docs ─────────────────────────────────────────────────────────────────
 ocrmypdf>=16.0.0        # OCR-pipeline (körs via subprocess -m ocrmypdf)
 pypdf>=4.0.0            # PDF-läsning
+pdfplumber>=0.11.0      # PDF-bilagor i clio-agent-mail
+python-pptx>=0.6.23     # PowerPoint-bilagor i clio-agent-mail
 pymupdf>=1.23.0         # PDF text-extraktion (importeras som fitz)
 
 # ── clio-vision ───────────────────────────────────────────────────────────────

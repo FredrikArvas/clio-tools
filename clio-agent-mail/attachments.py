@@ -16,6 +16,9 @@ import base64
 import csv
 import io
 import logging
+import re
+import zipfile
+from xml.etree import ElementTree
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional
@@ -34,6 +37,7 @@ class AttachmentResult:
     image_b64: Optional[str] = None     # base64-bild för vision (PNG/JPG/GIF)
     image_media_type: Optional[str] = None
     error: Optional[str] = None
+    warning: Optional[str] = None      # läst, men inte allt
 
 
 def extract(filepath: str | Path, limit: int | None = TEXT_LIMIT) -> AttachmentResult:
@@ -56,7 +60,7 @@ def extract(filepath: str | Path, limit: int | None = TEXT_LIMIT) -> AttachmentR
         elif suffix == ".csv":
             result.text = _read_csv(path)
         elif suffix == ".pdf":
-            result.text = _read_pdf(path)
+            result.text, result.warning = _read_pdf(path)
         elif suffix == ".docx":
             result.text = _read_docx(path)
         elif suffix in (".xlsx", ".xls"):
@@ -92,21 +96,63 @@ def _read_csv(path: Path) -> str:
     return "\n".join(rows)
 
 
-def _read_pdf(path: Path) -> str:
+# Färre tecken än så på en sida med bild tolkas som en inskannad sida
+_SCANNED_PAGE_CHARS = 30
+
+
+def _read_pdf(path: Path) -> tuple[str, Optional[str]]:
+    """Returnerar (text, varning). Varningen anger sidor som inte gick att läsa."""
     import pdfplumber
-    pages = []
+    pages, unread = [], []
     with pdfplumber.open(str(path)) as pdf:
-        for page in pdf.pages:
-            t = page.extract_text()
-            if t:
-                pages.append(t)
-    return "\n\n".join(pages)
+        for number, page in enumerate(pdf.pages, 1):
+            text = (page.extract_text() or "").strip()
+            if not text or (len(text) < _SCANNED_PAGE_CHARS and page.images):
+                unread.append(number)
+            if text:
+                pages.append(text)
+        total = len(pdf.pages)
+    warning = None
+    if unread:
+        numbers = ", ".join(str(n) for n in unread)
+        warning = f"sida {numbers} av {total} har ingen läsbar text (inskannad eller tom)"
+    return "\n\n".join(pages), warning
+
+
+_WORD = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+_WORD_PARTS = re.compile(r"word/(document|header\d*|footer\d*|footnotes|endnotes)\.xml")
+
+
+def _word_lines(element) -> list[str]:
+    """Textrader ur ett Word-element: ett stycke per rad, en tabellrad per rad."""
+    if element.tag == f"{_WORD}p":
+        pieces = []
+        for node in element.iter():
+            if node.tag == f"{_WORD}t":
+                pieces.append(node.text or "")
+            elif node.tag in (f"{_WORD}tab", f"{_WORD}br"):
+                pieces.append(" ")
+        line = "".join(pieces).strip()
+        return [line] if line else []
+    if element.tag == f"{_WORD}tr":
+        cells = [" ".join(_word_lines_in(cell)) for cell in element.findall(f"{_WORD}tc")]
+        return [" | ".join(cells)] if any(cells) else []
+    return _word_lines_in(element)
+
+
+def _word_lines_in(element) -> list[str]:
+    return [line for child in element for line in _word_lines(child)]
 
 
 def _read_docx(path: Path) -> str:
-    from docx import Document
-    doc = Document(str(path))
-    return "\n".join(p.text for p in doc.paragraphs if p.text)
+    """Brödtext och tabeller först, därefter sidhuvud, sidfot och noter."""
+    with zipfile.ZipFile(path) as archive:
+        names = [n for n in archive.namelist() if _WORD_PARTS.fullmatch(n)]
+        names.sort(key=lambda n: (n != "word/document.xml", n))
+        lines = []
+        for name in names:
+            lines += _word_lines(ElementTree.fromstring(archive.read(name)))
+    return "\n".join(lines)
 
 
 def _read_excel(path: Path) -> str:

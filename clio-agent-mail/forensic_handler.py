@@ -31,6 +31,7 @@ import os
 import re
 import subprocess
 import sys
+from dataclasses import dataclass, field
 from pathlib import Path
 
 logger = logging.getLogger("clio-mail.forensic")
@@ -48,6 +49,10 @@ CC_FREDRIK          = "fredrik@arvas.international"
 QUESTION_MAX        = 12000  # max tecken av frågan (ämne + brödtext)
 ATTACHMENT_TEXT_MAX = 40000  # max tecken av bilagetexten som skickas till query.py
 QUESTION_PREVIEW    = 500    # så mycket av frågan upprepas i svaret
+ANSWER_MAX_TOKENS   = 6000   # query.py varnar i svaret om gränsen nås
+QUERY_TIMEOUT       = 300    # sekunder; ett långt svar tar ett par minuter
+# Bilder tolkas inte i det här flödet
+READABLE_SUFFIXES   = (".pdf", ".docx", ".txt", ".md", ".csv", ".xlsx", ".pptx")
 
 _GDPR_REMINDER = (
     "\n\n---\n"
@@ -111,53 +116,66 @@ def _wrap_attachment_text(raw_text: str) -> str:
     )
 
 
-def _extract_attachment_text(mail_item) -> tuple[str | None, int]:
+@dataclass
+class AttachmentReading:
+    """Vad som gick att läsa ur mailets bilagor, och vad som inte gjorde det."""
+    text: str | None = None
+    read: list[str] = field(default_factory=list)
+    problems: list[str] = field(default_factory=list)
+
+
+def _read_one(meta) -> tuple[str | None, str | None]:
+    """Returnerar (text, problem) för en bilaga."""
+    import attachments as _att
+
+    if Path(meta.filename).suffix.lower() not in READABLE_SUFFIXES:
+        return None, "formatet kan inte läsas"
+    result = _att.extract(meta.filepath, limit=None)
+    if result.error:
+        logger.warning(f"[forensic] Kunde inte läsa bilaga {meta.filename}: {result.error}")
+        return None, "filen kunde inte läsas"
+    if not (result.text or "").strip():
+        return None, result.warning or "ingen läsbar text"
+    if _check_injection(result.text):
+        logger.warning(f"[forensic] ⚠️ Injektionsmönster i {meta.filename} — bilagan ignoreras")
+        return None, "innehåller text som liknar instruktioner till ett AI-system och ignorerades"
+    logger.info(f"[forensic] Bilaga extraherad: {meta.filename} ({len(result.text)} tecken)")
+    return result.text, result.warning
+
+
+def _read_attachments(mail_item) -> AttachmentReading:
     """
-    Extraherar text ur bifogade PDF/DOCX/TXT-filer (Scenario A).
-    Texten är temporär kontext — lagras aldrig i Qdrant.
-    Returnerar (text, antal utelämnade tecken); text är None om inga
-    läsbara bilagor finns.
+    Läser bilagorna som temporär kontext — de lagras aldrig i Qdrant.
+    Varje bilaga som inte läses helt redovisas i problems.
     """
-    if not mail_item.attachments:
-        return None, 0
+    reading = AttachmentReading()
+    combined = ""
+    for meta in mail_item.attachments or []:
+        text, problem = _read_one(meta)
+        if text:
+            part = f"--- Bilaga: {meta.filename} ---\n{text}"
+            start = len(combined) + 2 if combined else 0
+            if start >= ATTACHMENT_TEXT_MAX:
+                problem = "ryms inte, för mycket text i bilagorna"
+            else:
+                if start + len(part) > ATTACHMENT_TEXT_MAX:
+                    cut = start + len(part) - ATTACHMENT_TEXT_MAX
+                    problem = f"bara början lästes, de sista {cut} tecknen utelämnades"
+                reading.read.append(meta.filename)
+            combined = f"{combined}\n\n{part}" if combined else part
+        if problem:
+            reading.problems.append(f"{meta.filename}: {problem}")
 
-    # Importeras lokalt — modulen finns i samma katalog
-    try:
-        import attachments as _att
-    except ImportError:
-        logger.warning("[forensic] attachments-modulen saknas — bilagor hoppas över")
-        return None, 0
+    for name in getattr(mail_item, "skipped_attachments", []):
+        reading.problems.append(f"{name}: formatet kan inte läsas")
 
-    parts: list[str] = []
-    for meta in mail_item.attachments:
-        suffix = Path(meta.filename).suffix.lower()
-        if suffix not in (".pdf", ".docx", ".txt", ".md"):
-            logger.debug(f"[forensic] Hoppar över bilaga med format {suffix}: {meta.filename}")
-            continue
-
-        result = _att.extract(meta.filepath, limit=None)
-        if result.error:
-            logger.warning(f"[forensic] Kunde inte läsa bilaga {meta.filename}: {result.error}")
-            continue
-        if not result.text:
-            continue
-
-        logger.info(f"[forensic] Bilaga extraherad: {meta.filename} ({len(result.text)} tecken)")
-
-        if _check_injection(result.text):
-            logger.warning(
-                f"[forensic] ⚠️ Injektionsmönster i bilaga {meta.filename} — bilagan ignoreras"
-            )
-            return "__INJECTION_DETECTED__", 0
-
-        parts.append(f"--- Bilaga: {meta.filename} ---\n{result.text}")
-
-    if not parts:
-        return None, 0
-
-    combined = "\n\n".join(parts)
-    omitted = max(0, len(combined) - ATTACHMENT_TEXT_MAX)
-    return _wrap_attachment_text(combined[:ATTACHMENT_TEXT_MAX]), omitted
+    if combined or reading.problems:
+        content = combined[:ATTACHMENT_TEXT_MAX]
+        if reading.problems:
+            content += ("\n\nAvsändaren bifogade även följande, som inte kunde läsas helt:\n"
+                        + "\n".join(reading.problems))
+        reading.text = _wrap_attachment_text(content.strip())
+    return reading
 
 
 # ---------------------------------------------------------------------------
@@ -193,94 +211,65 @@ def _extract_question(mail_item) -> tuple[str, int]:
 def _strip_query_preamble(output: str) -> str:
     """Tar bort query.py:s stdout-prefix (Fråga:/Collection:/Söker…) och returnerar enbart svaret."""
     lines = output.splitlines()
-    skip_prefixes = ("fråga:", "collection:", "söker", "historik:", "bilaga:")
-    start = 0
-    for i, line in enumerate(lines):
-        if line.strip().lower().startswith(skip_prefixes):
-            start = i + 1
-        elif line.strip() == "--- källor ---":
-            break
+    # Bara prefixet hoppas över: svaret kan ha egna rader som börjar "Bilaga:"
+    start = next((i + 1 for i, line in enumerate(lines) if line.strip() == "Söker …"), 0)
     return "\n".join(lines[start:]).strip()
 
 
+class SearchError(RuntimeError):
+    """Sökningen eller svarssyntesen misslyckades; mailet är inte besvarat."""
+
+
+def _run_query_script(question: str, extra: list[str]) -> str:
+    """Kör query.py mot clio_forensic_bge och returnerar stdout."""
+    cmd = [
+        sys.executable, str(RAG_DIR / "query.py"),
+        "--q",          question,
+        "--collection", FORENSIC_COLLECTION,
+        "--exclude-confidential",   # ärendematerial hålls utanför
+        "--top",        str(TOP_K),
+        *extra,
+    ]
+    env = os.environ.copy()
+    env["PYTHONPATH"] = str(RAG_DIR)
+    try:
+        result = subprocess.run(
+            cmd, capture_output=True, text=True,
+            timeout=QUERY_TIMEOUT, cwd=str(RAG_DIR), env=env,
+        )
+    except (subprocess.TimeoutExpired, OSError) as error:
+        raise SearchError(f"query.py: {type(error).__name__}") from error
+    if result.returncode != 0:
+        raise SearchError(f"query.py fel: {result.stderr[-500:]}")
+    return result.stdout or ""
+
+
 def _run_rag_query(question: str, attachment_text: str | None = None) -> str:
-    """Kör query.py mot clio_forensic_bge och returnerar svaret."""
-    python = sys.executable
-    cmd = [
-        python, str(RAG_DIR / "query.py"),
-        "--q",          question,
-        "--collection", FORENSIC_COLLECTION,
-        "--exclude-confidential",   # ärendematerial hålls utanför
-        "--top",        str(TOP_K),
-        "--no-source",  # källorna formateras separat
-    ]
+    """Returnerar svaret. Kastar SearchError om inget svar kunde tas fram."""
+    extra = ["--no-source", "--max-tokens", str(ANSWER_MAX_TOKENS)]  # källorna tas separat
     if attachment_text:
-        cmd += ["--attachment-text", attachment_text]
+        extra += ["--attachment-text", attachment_text]
+    return _strip_query_preamble(_run_query_script(question, extra))
 
-    env = os.environ.copy()
-    env["PYTHONPATH"] = str(RAG_DIR)
 
+def _run_rag_sources(question: str) -> str | None:
+    """Källförteckningen, eller None om den inte kunde tas fram."""
     try:
-        result = subprocess.run(
-            cmd,
-            capture_output=True,
-            text=True,
-            timeout=120,
-            cwd=str(RAG_DIR),
-            env=env,
-        )
-        if result.returncode != 0:
-            logger.error(f"[forensic] query.py fel: {result.stderr[:500]}")
-            return "⚠️ RAG-sökning misslyckades. Försök igen eller kontakta Fredrik."
-        return _strip_query_preamble(result.stdout)
-    except subprocess.TimeoutExpired:
-        logger.error("[forensic] query.py timeout (120s)")
-        return "⚠️ Söktjänsten svarade inte inom 120 sekunder. Försök igen."
-    except Exception as e:
-        logger.error(f"[forensic] Oväntat fel: {e}")
-        return f"⚠️ Tekniskt fel: {e}"
-
-
-def _run_rag_sources(question: str) -> str:
-    """Kör query.py och extraherar enbart källförteckningen."""
-    python = sys.executable
-    cmd = [
-        python, str(RAG_DIR / "query.py"),
-        "--q",          question,
-        "--collection", FORENSIC_COLLECTION,
-        "--exclude-confidential",   # ärendematerial hålls utanför
-        "--top",        str(TOP_K),
-    ]
-
-    env = os.environ.copy()
-    env["PYTHONPATH"] = str(RAG_DIR)
-
-    try:
-        result = subprocess.run(
-            cmd,
-            capture_output=True,
-            text=True,
-            timeout=120,
-            cwd=str(RAG_DIR),
-            env=env,
-        )
-        output = result.stdout or ""
-        # Extrahera "--- Källor ---"-blocket
-        if "--- Källor ---" in output:
-            return output.rsplit("--- Källor ---", 1)[1].strip()
-        return ""
-    except Exception:
-        return ""
+        output = _run_query_script(question, [])
+    except SearchError as error:
+        logger.warning(f"[forensic] Källförteckningen kunde inte tas fram: {error}")
+        return None
+    if "--- Källor ---" in output:
+        return output.rsplit("--- Källor ---", 1)[1].strip()
+    return ""
 
 
 def _format_reply(
     question: str,
     answer: str,
-    sources: str,
-    has_attachment: bool = False,
-    injection_blocked: bool = False,
+    sources: str | None,
+    reading: AttachmentReading | None = None,
     question_omitted: int = 0,
-    attachment_omitted: int = 0,
 ) -> str:
     """Formaterar det kompletta svaret."""
     preview = question[:QUESTION_PREVIEW]
@@ -290,18 +279,18 @@ def _format_reply(
     if question_omitted:
         body += (f"⚠️ Frågan var för lång: de sista {question_omitted} tecknen "
                  "lästes inte. Dela upp den i flera mail.\n\n")
-    if attachment_omitted:
-        body += (f"⚠️ Bilagan var för lång: de sista {attachment_omitted} tecknen "
-                 "lästes inte.\n\n")
-    if injection_blocked:
-        body += "⚠️ En bifogad fil innehöll misstänkta instruktioner och ignorerades.\n\n"
-    elif has_attachment:
-        body += ("📎 Bifogad fil användes som underlag för svaret. Den läggs inte in i "
+    if reading and reading.read:
+        body += (f"📎 Underlag ur bifogade filer: {', '.join(reading.read)}. De läggs inte in i "
                  "sökindexet, men sparas med mailet på tjänstens server.\n\n")
+    if reading and reading.problems:
+        body += ("⚠️ Dessa bilagor lästes inte, eller bara delvis:\n"
+                 + "".join(f"- {problem}\n" for problem in reading.problems) + "\n")
     body += "=" * 60 + "\n\n"
     body += answer
     if sources:
         body += f"\n\n--- Källor ---\n{sources}"
+    elif sources is None:
+        body += "\n\n⚠️ Källförteckningen kunde inte tas fram."
     body += _GDPR_REMINDER
     return body
 
@@ -338,27 +327,16 @@ def handle_forensic_query(mail_item, config, dry_run: bool = False) -> None:
         return
 
     # ── Lager 3: Bilageextraktion med injektionskontroll ─────────────────────
-    attachment_text: str | None = None
-    injection_blocked            = False
-    has_attachment               = False
-
-    raw_attachment, attachment_omitted = _extract_attachment_text(mail_item)
-    if raw_attachment == "__INJECTION_DETECTED__":
-        injection_blocked = True
-        logger.warning("[forensic] Bilaga blockerad pga injektionsmönster — fortsätter utan bilaga")
-    elif raw_attachment:
-        attachment_text = raw_attachment
-        has_attachment  = True
+    reading = _read_attachments(mail_item)
 
     # ── RAG-fråga ─────────────────────────────────────────────────────────────
-    answer  = _run_rag_query(question, attachment_text=attachment_text)
+    # SearchError bubblar upp: mailet flaggas och Fredrik får en notis
+    answer  = _run_rag_query(question, attachment_text=reading.text)
     sources = _run_rag_sources(question)
     body    = _format_reply(
         question, answer, sources,
-        has_attachment=has_attachment,
-        injection_blocked=injection_blocked,
+        reading=reading,
         question_omitted=question_omitted,
-        attachment_omitted=attachment_omitted,
     )
 
     subject = f"Re: {mail_item.subject or 'Forensisk RAG-analys'}"

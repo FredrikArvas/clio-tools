@@ -98,6 +98,8 @@ COLLECTION_PROMPTS = {"clio_forensic_bge": SYSTEM_PROMPT_FORENSIC}
 
 # Säkerhetstak; anroparen ansvarar för att säga till om något kapas
 ATTACHMENT_TEXT_MAX = 42000
+DEFAULT_MAX_TOKENS = 1500
+TRUNCATED_WARNING = "⚠️ Svaret nådde längdgränsen och är kapat här. Fråga om en del i taget."
 
 
 def embed_query(text: str) -> list[float]:
@@ -162,6 +164,7 @@ def ask_claude(
     attachment_text: str | None = None,
     is_project: bool = False,
     system_prompt: str | None = None,
+    max_tokens: int = DEFAULT_MAX_TOKENS,
 ) -> str:
     """
     Skickar fråga + kontext till Claude.
@@ -199,11 +202,14 @@ def ask_claude(
 
     message = client.messages.create(
         model=LLM_MODEL,
-        max_tokens=1500,
+        max_tokens=max_tokens,
         system=system,
         messages=messages,
     )
-    return message.content[0].text
+    answer = message.content[0].text
+    if message.stop_reason == "max_tokens":
+        answer += f"\n\n{TRUNCATED_WARNING}"
+    return answer
 
 
 def print_sources(hits: list, is_ncc: bool = False) -> None:
@@ -254,6 +260,8 @@ def main() -> None:
     parser.add_argument("--attachment-text", help="Extraherad text från bifogad fil")
     parser.add_argument("--exclude-confidential", action="store_true",
                         help="Sök inte i material märkt sensitivity=confidential")
+    parser.add_argument("--max-tokens",      type=int, default=DEFAULT_MAX_TOKENS,
+                        help="Längsta svar i token")
     args = parser.parse_args()
 
     question = args.q.strip()
@@ -305,6 +313,7 @@ def main() -> None:
         attachment_text=args.attachment_text,
         is_project=is_project,
         system_prompt=COLLECTION_PROMPTS.get(collection),
+        max_tokens=args.max_tokens,
     )
 
     print(f"\n{answer}")
