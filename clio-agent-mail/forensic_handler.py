@@ -296,7 +296,8 @@ def _format_reply(
     if injection_blocked:
         body += "⚠️ En bifogad fil innehöll misstänkta instruktioner och ignorerades.\n\n"
     elif has_attachment:
-        body += "📎 Bifogad fil användes som extra kontext (lagras ej).\n\n"
+        body += ("📎 Bifogad fil användes som underlag för svaret. Den läggs inte in i "
+                 "sökindexet, men sparas med mailet på tjänstens server.\n\n")
     body += "=" * 60 + "\n\n"
     body += answer
     if sources:

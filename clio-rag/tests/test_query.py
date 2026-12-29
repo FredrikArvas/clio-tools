@@ -133,3 +133,12 @@ def test_search_can_exclude_confidential(exclude, excluded):
     filt = client.return_value.query_points.call_args.kwargs["query_filter"]
     assert [c.match.value for c in (filt.must_not if filt else [])] == excluded
 
+
+def test_forensic_collection_has_its_own_prompt():
+    from query import COLLECTION_PROMPTS, ask_claude
+    with patch("query.anthropic.Anthropic") as client:
+        ask_claude("Fråga", "Kontext", is_project=True,
+                   system_prompt=COLLECTION_PROMPTS["clio_forensic_bge"])
+    system = client.return_value.messages.create.call_args.kwargs["system"]
+    assert "sakkunnig" in system
+

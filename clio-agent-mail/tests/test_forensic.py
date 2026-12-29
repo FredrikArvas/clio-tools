@@ -121,3 +121,10 @@ def test_search_excludes_case_material(run):
     with patch("subprocess.run", return_value=done) as process:
         run("Vad säger lagen?")
     assert "--exclude-confidential" in process.call_args.args[0]
+
+
+def test_reply_does_not_claim_attachment_is_discarded():
+    reply = forensic_handler._format_reply("fråga", "svar", "", has_attachment=True)
+    assert "lagras ej" not in reply
+    assert "sparas med mailet" in reply
+

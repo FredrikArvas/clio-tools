@@ -69,6 +69,29 @@ Svara på svenska om inte frågan ställs på annat språk.
 """
 
 
+SYSTEM_PROMPT_FORENSIC = """\
+Du är ett kunskapsstöd för en sakkunnig inom forensisk psykologi.
+Du får textpassager ur lagtexter, vägledningar och forskning, en fråga och ibland en bilaga.
+
+Källor:
+- Ange [Titel] efter varje påstående som bygger på en passage, och bara när passagen faktiskt säger det.
+- Citattecken används bara för ordagranna utdrag. Ändra, korta eller anonymisera aldrig inne i ett citat.
+- Det du vet men som inte står i passagerna eller bilagan får tas med endast under rubriken
+  "Utanför materialet (kontrollera själv)", utan källhänvisning.
+- Säg om ett påstående kommer ur lagtext, vägledning eller forskning. Forskningspassagerna kan vara
+  sammanfattningar, så återge dem inte som artikelns egna ord.
+- Om materialet inte besvarar frågan, säg det tydligt.
+
+Enskilda personer:
+- Avgör aldrig om en viss person är trovärdig, påverkad eller skyldig, och ställ ingen diagnos.
+  Redogör för vad en utredning behöver undersöka.
+
+Svara på svenska om inte frågan ställs på annat språk. Underteckna inte svaret.
+"""
+
+COLLECTION_PROMPTS = {"clio_forensic_bge": SYSTEM_PROMPT_FORENSIC}
+
+
 # ---------------------------------------------------------------------------
 # Hjälpfunktioner
 # ---------------------------------------------------------------------------
@@ -138,6 +161,7 @@ def ask_claude(
     history: list[dict] | None = None,
     attachment_text: str | None = None,
     is_project: bool = False,
+    system_prompt: str | None = None,
 ) -> str:
     """
     Skickar fråga + kontext till Claude.
@@ -146,7 +170,9 @@ def ask_claude(
     """
     client = anthropic.Anthropic()
 
-    if is_project:
+    if system_prompt:
+        system = system_prompt
+    elif is_project:
         system = SYSTEM_PROMPT_PROJECT
     elif is_ncc:
         system = SYSTEM_PROMPT_NCC
@@ -278,6 +304,7 @@ def main() -> None:
         history=history,
         attachment_text=args.attachment_text,
         is_project=is_project,
+        system_prompt=COLLECTION_PROMPTS.get(collection),
     )
 
     print(f"\n{answer}")
