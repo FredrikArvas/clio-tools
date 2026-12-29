@@ -97,21 +97,40 @@ def _handle_forensic_mail(mail_item, config, dry_run: bool):
 
 
 def _send_forensic_failure_notice(mail_item, config):
-    """Meddelar Fredrik att ett forensic-mail inte besvarades. Inget innehåll citeras."""
+    """Meddelar avsändaren och Fredrik att ett forensic-mail inte besvarades. Inget innehåll citeras."""
+    is_sender_told = _send_failure_mail(
+        config,
+        to_addr=_extract_email(mail_item.sender),
+        subject=f"Re: {mail_item.subject or 'Din förfrågan'}",
+        body=(
+            "Ditt mail kunde inte besvaras på grund av ett tekniskt fel. "
+            "Det försöks inte igen automatiskt, så skicka det gärna på nytt om en stund.\n\n"
+            "Kvarstår felet, kontakta Fredrik."
+        ),
+        reply_to_message_id=mail_item.message_id,
+    )
+    sender_status = "har fått besked" if is_sender_told else "har INTE kunnat få besked"
+    _send_failure_mail(
+        config,
+        to_addr=config.get("mail", "notify_address"),
+        subject="[CLIO-INFO] Forensic-mail kunde inte besvaras",
+        body=(
+            f"Ett mail från {mail_item.sender} ({mail_item.date_received}) "
+            "kunde inte besvaras. Mailet är flaggat och försöks inte igen.\n"
+            f"Avsändaren {sender_status}.\n"
+            "Se journalctl -u clio-mail.service för orsaken."
+        ),
+    )
+
+
+def _send_failure_mail(config, **mail) -> bool:
+    """Skickar ett felbesked. Ett sändningsfel loggas och stoppar inte det andra beskedet."""
     try:
-        smtp_client.send_email(
-            config=config,
-            from_account_key="clio",
-            to_addr=config.get("mail", "notify_address"),
-            subject="[CLIO-INFO] Forensic-mail kunde inte besvaras",
-            body=(
-                f"Ett mail från {mail_item.sender} ({mail_item.date_received}) "
-                "kunde inte besvaras. Mailet är flaggat och försöks inte igen.\n"
-                "Se journalctl -u clio-mail.service för orsaken."
-            ),
-        )
+        smtp_client.send_email(config=config, from_account_key="clio", **mail)
+        return True
     except Exception as e:
         logger.error(f"[forensic] Kunde inte skicka felnotis: {e}")
+        return False
 
 
 def retry_unfinished_forensic_mails(config, dry_run: bool = False):

@@ -175,10 +175,24 @@ def test_answered_mail_is_marked_sent(database, config):
     send.assert_not_called()
 
 
+def _notices(send):
+    return {call.kwargs["to_addr"]: call.kwargs["body"] for call in send.call_args_list}
+
+
 def test_failed_mail_is_flagged_and_reported_without_content(database, config):
     send = _handle(config, side_effect=OSError("smtp nere"))
     assert _status() == state.STATUS_FLAGGED
-    assert "Vad säger lagen" not in send.call_args.kwargs["body"]
+    notices = _notices(send)
+    assert set(notices) == {SENDER, "admin@example.com"}
+    assert not any("Vad säger lagen" in body for body in notices.values())
+    assert "har fått besked" in notices["admin@example.com"]
+
+
+def test_admin_is_told_when_sender_cannot_be_reached(database, config):
+    with patch("forensic_handler.handle_forensic_query", side_effect=OSError("nere")), \
+         patch("smtp_client.send_email", side_effect=[OSError("studs"), None]) as send:
+        handlers._handle_forensic_mail(_mail(), config, dry_run=False)
+    assert "har INTE kunnat få besked" in _notices(send)["admin@example.com"]
 
 
 def test_interrupted_mail_stays_new_and_is_retried(database, config):
@@ -225,10 +239,11 @@ def test_missing_sources_are_reported():
     assert "kunde inte tas fram" in forensic_handler._format_reply("fråga", "svar", sources)
 
 
-def test_failed_search_flags_mail_and_sends_no_answer(database, config):
+def test_failed_search_flags_mail_and_tells_both(database, config):
     failed = SimpleNamespace(returncode=1, stdout="", stderr="nere")
     with patch("subprocess.run", return_value=failed), patch("smtp_client.send_email") as send:
         handlers._handle_forensic_mail(_mail(), config, dry_run=False)
     assert _status() == state.STATUS_FLAGGED
-    send.assert_called_once()
-    assert send.call_args.kwargs["to_addr"] == "admin@example.com"
+    notices = _notices(send)
+    assert set(notices) == {SENDER, "admin@example.com"}
+    assert "kunde inte besvaras" in notices[SENDER]
