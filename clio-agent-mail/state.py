@@ -11,6 +11,7 @@ Tabeller:
                           (forward-compatible med clio-partnerdb)
   interview_sessions    — pågående intervjudialoger via e-post
 """
+import json
 import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
@@ -23,6 +24,7 @@ STATUS_SENT = "SENT"
 STATUS_FLAGGED = "FLAGGED"
 STATUS_REJECTED = "REJECTED"
 STATUS_WAITING = "WAITING"  # Väntar på Fredriks vitlistningsbeslut
+STATUS_RETRY = "RETRY"      # Misslyckades en gång, tas om vid retry_at
 
 
 def get_connection(db_path=None):
@@ -41,6 +43,8 @@ def _migrate(conn):
         ("mail",                 "thread_id",            "ALTER TABLE mail ADD COLUMN thread_id TEXT"),
         ("mail",                 "in_reply_to",          "ALTER TABLE mail ADD COLUMN in_reply_to TEXT"),
         ("mail",                 "direction",            "ALTER TABLE mail ADD COLUMN direction TEXT NOT NULL DEFAULT 'inbound'"),
+        ("mail",                 "retry_at",             "ALTER TABLE mail ADD COLUMN retry_at TEXT"),
+        ("mail",                 "skipped_attachments",  "ALTER TABLE mail ADD COLUMN skipped_attachments TEXT"),
     ]
     for table, col, sql in migrations:
         # Kör bara om tabellen finns och kolumnen saknas
@@ -220,13 +224,46 @@ def get_waiting_mails_for_sender(sender_email: str, db_path=None) -> list:
 
 
 def get_unfinished_mails(action: str, db_path=None) -> list:
-    """Hämtar mail med given action som fortfarande har STATUS_NEW."""
+    """
+    Hämtar mail med given action som ska tas om: avbrutna (STATUS_NEW) och
+    misslyckade vars väntetid har gått ut (STATUS_RETRY).
+    """
+    now = datetime.now(timezone.utc).isoformat()
     with get_connection(db_path) as conn:
         rows = conn.execute(
-            "SELECT * FROM mail WHERE status = ? AND action = ? ORDER BY id",
-            (STATUS_NEW, action),
+            """SELECT * FROM mail WHERE action = ?
+               AND (status = ? OR (status = ? AND retry_at <= ?)) ORDER BY id""",
+            (action, STATUS_NEW, STATUS_RETRY, now),
         ).fetchall()
         return [dict(r) for r in rows]
+
+
+def schedule_retry(message_id, retry_at: datetime, db_path=None):
+    """Markerar att ett misslyckat mail ska tas om vid angiven tid (UTC)."""
+    update_status(message_id, STATUS_RETRY, db_path)
+    with get_connection(db_path) as conn:
+        conn.execute(
+            "UPDATE mail SET retry_at = ? WHERE message_id = ?",
+            (retry_at.isoformat(), message_id),
+        )
+
+
+def has_been_retried(message_id, db_path=None) -> bool:
+    """Sant om mailet redan har misslyckats en gång och fått ett omförsök."""
+    with get_connection(db_path) as conn:
+        row = conn.execute(
+            "SELECT retry_at FROM mail WHERE message_id = ?", (message_id,)
+        ).fetchone()
+        return bool(row and row["retry_at"])
+
+
+def save_skipped_attachments(message_id, names: list[str], db_path=None):
+    """Sparar namnen på bilagor som inte lagrats, så att ett omförsök kan redovisa dem."""
+    with get_connection(db_path) as conn:
+        conn.execute(
+            "UPDATE mail SET skipped_attachments = ? WHERE message_id = ?",
+            (json.dumps(names), message_id),
+        )
 
 
 def save_approval(mail_id, draft, approval_message_id=None, fredrik_cc=None, db_path=None):

@@ -12,10 +12,12 @@ Innehåller:
 
 Importeras av main.py. Använder helpers.py för rena hjälpfunktioner.
 """
+import json
 import logging
 import os
 import re
 import uuid
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import state
@@ -41,6 +43,9 @@ from helpers import (
 logger = logging.getLogger("clio-mail")
 
 _INTERNAL_TAGS = {"[CLIO-FLAGGAD]", "[CLIO-KOPIA]", "[CLIO-INFO]"}
+
+# Väntan före det enda omförsöket. Tas vid nästa pollning därefter.
+FORENSIC_RETRY_DELAY = timedelta(minutes=10)
 
 # ── SSF-behörighetsmatris ──────────────────────────────────────────────────────
 # Speglar reference_capgemini_contacts.md + CLAUDE.md roller.
@@ -82,6 +87,8 @@ def _handle_forensic_mail(mail_item, config, dry_run: bool):
             thread_id=mail_item.message_id,
             in_reply_to=getattr(mail_item, "in_reply_to", None),
         )
+        if getattr(mail_item, "skipped_attachments", None):
+            state.save_skipped_attachments(mail_item.message_id, mail_item.skipped_attachments)
     # Inget finally: avbryts processen (omstart) ska mailet stå kvar som NEW
     # och tas om av retry_unfinished_forensic_mails().
     try:
@@ -89,37 +96,50 @@ def _handle_forensic_mail(mail_item, config, dry_run: bool):
     except Exception as e:
         logger.error(f"[forensic] Fel vid hantering av {mail_item.message_id}: {e}", exc_info=True)
         if not dry_run:
-            state.update_status(mail_item.message_id, state.STATUS_FLAGGED)
-            _send_forensic_failure_notice(mail_item, config)
+            _handle_forensic_failure(mail_item, config)
         return
     if not dry_run:
         state.update_status(mail_item.message_id, state.STATUS_SENT)
 
 
+def _handle_forensic_failure(mail_item, config):
+    """Ett omförsök efter en stund; misslyckas även det meddelas Fredrik och avsändaren."""
+    if not state.has_been_retried(mail_item.message_id):
+        retry_at = datetime.now(timezone.utc) + FORENSIC_RETRY_DELAY
+        state.schedule_retry(mail_item.message_id, retry_at)
+        logger.warning(f"[forensic] Försöker igen {retry_at:%H:%M} UTC: {mail_item.message_id}")
+        return
+    state.update_status(mail_item.message_id, state.STATUS_FLAGGED)
+    _send_forensic_failure_notice(mail_item, config)
+
+
 def _send_forensic_failure_notice(mail_item, config):
-    """Meddelar avsändaren och Fredrik att ett forensic-mail inte besvarades. Inget innehåll citeras."""
-    is_sender_told = _send_failure_mail(
+    """Meddelar Fredrik och avsändaren att tjänsten är trasig. Inget innehåll citeras."""
+    is_admin_told = _send_failure_mail(
+        config,
+        to_addr=config.get("mail", "notify_address"),
+        subject="[CLIO-INFO] Forensic-tjänsten är trasig",
+        body=(
+            f"Ett mail från {mail_item.sender} ({mail_item.date_received}) "
+            "kunde inte besvaras, inte heller vid ett andra försök. Mailet är flaggat.\n"
+            "Avsändaren får besked om att tjänsten är trasig.\n"
+            "Se journalctl -u clio-mail.service för orsaken."
+        ),
+    )
+    # Påstå inte att Fredrik vet något om notisen inte gick iväg
+    about_admin = (
+        "Fredrik har fått besked om det." if is_admin_told
+        else "Beskedet till Fredrik kunde inte skickas, så hör gärna av dig till Fredrik."
+    )
+    _send_failure_mail(
         config,
         to_addr=_extract_email(mail_item.sender),
         subject=f"Re: {mail_item.subject or 'Din förfrågan'}",
         body=(
-            "Ditt mail kunde inte besvaras på grund av ett tekniskt fel. "
-            "Det försöks inte igen automatiskt, så skicka det gärna på nytt om en stund.\n\n"
-            "Kvarstår felet, kontakta Fredrik."
+            "Tjänsten är trasig just nu, så ditt mail kunde inte besvaras. "
+            f"Vi har försökt två gånger. {about_admin}"
         ),
         reply_to_message_id=mail_item.message_id,
-    )
-    sender_status = "har fått besked" if is_sender_told else "har INTE kunnat få besked"
-    _send_failure_mail(
-        config,
-        to_addr=config.get("mail", "notify_address"),
-        subject="[CLIO-INFO] Forensic-mail kunde inte besvaras",
-        body=(
-            f"Ett mail från {mail_item.sender} ({mail_item.date_received}) "
-            "kunde inte besvaras. Mailet är flaggat och försöks inte igen.\n"
-            f"Avsändaren {sender_status}.\n"
-            "Se journalctl -u clio-mail.service för orsaken."
-        ),
     )
 
 
@@ -135,8 +155,8 @@ def _send_failure_mail(config, **mail) -> bool:
 
 def retry_unfinished_forensic_mails(config, dry_run: bool = False):
     """
-    Tar om forensic-mail som avbröts innan de besvarades. Anropas före pollningen,
-    då inget mail är under behandling.
+    Tar om forensic-mail som avbröts, eller som misslyckats och väntat klart.
+    Anropas före pollningen, då inget mail är under behandling.
     """
     if dry_run:
         return
@@ -146,7 +166,8 @@ def retry_unfinished_forensic_mails(config, dry_run: bool = False):
             # Avsändaren har tagits bort sedan mailet kom in
             state.update_status(mail_item.message_id, state.STATUS_FLAGGED)
             continue
-        logger.warning(f"[forensic] Tar om avbrutet mail {mail_item.message_id}")
+        mail_item.skipped_attachments = json.loads(mail_data.get("skipped_attachments") or "[]")
+        logger.warning(f"[forensic] Tar om mail {mail_item.message_id}")
         _handle_forensic_mail(mail_item, config, dry_run)
 
 

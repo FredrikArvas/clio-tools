@@ -1,6 +1,7 @@
 """Forensic-flödet: inget kapas i tysthet och obesvarade mail markeras inte som skickade."""
 import configparser
 import sys
+from datetime import timedelta
 from email.message import EmailMessage
 from pathlib import Path
 from types import SimpleNamespace
@@ -179,20 +180,61 @@ def _notices(send):
     return {call.kwargs["to_addr"]: call.kwargs["body"] for call in send.call_args_list}
 
 
-def test_failed_mail_is_flagged_and_reported_without_content(database, config):
-    send = _handle(config, side_effect=OSError("smtp nere"))
+@pytest.fixture
+def no_delay(monkeypatch):
+    monkeypatch.setattr(handlers, "FORENSIC_RETRY_DELAY", timedelta(0))
+
+
+def _retry(config, side_effect=None):
+    with patch("forensic_handler.handle_forensic_query", side_effect=side_effect) as query, \
+         patch("smtp_client.send_email") as send:
+        handlers.retry_unfinished_forensic_mails(config)
+    return query, send
+
+
+def test_first_failure_is_silent_and_waits(database, config):
+    send = _handle(config, side_effect=OSError("nere"))
+    assert _status() == state.STATUS_RETRY
+    send.assert_not_called()
+    query, _ = _retry(config)          # väntetiden har inte gått
+    query.assert_not_called()
+
+
+def test_successful_retry_is_marked_sent(database, config, no_delay):
+    _handle(config, side_effect=OSError("nere"))
+    query, send = _retry(config)
+    query.assert_called_once()
+    send.assert_not_called()
+    assert _status() == state.STATUS_SENT
+
+
+def test_second_failure_tells_both_without_content(database, config, no_delay):
+    _handle(config, side_effect=OSError("nere"))
+    _, send = _retry(config, side_effect=OSError("nere"))
     assert _status() == state.STATUS_FLAGGED
     notices = _notices(send)
     assert set(notices) == {SENDER, "admin@example.com"}
     assert not any("Vad säger lagen" in body for body in notices.values())
-    assert "har fått besked" in notices["admin@example.com"]
+    assert "trasig" in notices[SENDER] and "Fredrik har fått besked" in notices[SENDER]
+    assert _retry(config)[0].call_count == 0   # inget tredje försök
 
 
-def test_admin_is_told_when_sender_cannot_be_reached(database, config):
+def test_sender_is_not_told_that_admin_knows_when_notice_failed(database, config, no_delay):
+    _handle(config, side_effect=OSError("nere"))
     with patch("forensic_handler.handle_forensic_query", side_effect=OSError("nere")), \
          patch("smtp_client.send_email", side_effect=[OSError("studs"), None]) as send:
-        handlers._handle_forensic_mail(_mail(), config, dry_run=False)
-    assert "har INTE kunnat få besked" in _notices(send)["admin@example.com"]
+        handlers.retry_unfinished_forensic_mails(config)
+    body = _notices(send)[SENDER]
+    assert "Fredrik har fått besked" not in body and "hör gärna av dig" in body
+
+
+def test_retry_remembers_unsaved_attachments(database, config, no_delay):
+    mail_item = _mail()
+    mail_item.skipped_attachments = ["gammal.doc"]
+    with patch("forensic_handler.handle_forensic_query", side_effect=OSError("nere")):
+        handlers._handle_forensic_mail(mail_item, config, dry_run=False)
+    query, _ = _retry(config)
+    assert query.call_args.args[0].skipped_attachments == ["gammal.doc"]
 
 
 def test_interrupted_mail_stays_new_and_is_retried(database, config):
@@ -239,11 +281,9 @@ def test_missing_sources_are_reported():
     assert "kunde inte tas fram" in forensic_handler._format_reply("fråga", "svar", sources)
 
 
-def test_failed_search_flags_mail_and_tells_both(database, config):
+def test_failed_search_is_scheduled_for_retry(database, config):
     failed = SimpleNamespace(returncode=1, stdout="", stderr="nere")
     with patch("subprocess.run", return_value=failed), patch("smtp_client.send_email") as send:
         handlers._handle_forensic_mail(_mail(), config, dry_run=False)
-    assert _status() == state.STATUS_FLAGGED
-    notices = _notices(send)
-    assert set(notices) == {SENDER, "admin@example.com"}
-    assert "kunde inte besvaras" in notices[SENDER]
+    assert _status() == state.STATUS_RETRY
+    send.assert_not_called()
