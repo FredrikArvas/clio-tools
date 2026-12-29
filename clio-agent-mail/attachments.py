@@ -17,6 +17,7 @@ import csv
 import io
 import logging
 import re
+import subprocess
 import zipfile
 from xml.etree import ElementTree
 from dataclasses import dataclass, field
@@ -38,13 +39,16 @@ class AttachmentResult:
     image_media_type: Optional[str] = None
     error: Optional[str] = None
     warning: Optional[str] = None      # läst, men inte allt
+    ocr_pages: list[int] = field(default_factory=list)   # PDF-sidor tolkade med OCR
 
 
-def extract(filepath: str | Path, limit: int | None = TEXT_LIMIT) -> AttachmentResult:
+def extract(filepath: str | Path, limit: int | None = TEXT_LIMIT,
+            ocr: bool = False) -> AttachmentResult:
     """
     Extraherar text eller bilddata ur en bilaga.
     Returnerar AttachmentResult med text eller image_b64 ifyllt.
     limit: max antal tecken text, None = hela texten.
+    ocr: tolka inskannade PDF-sidor med tesseract (tar några sekunder per sida).
     """
     path = Path(filepath)
     suffix = path.suffix.lower()
@@ -60,7 +64,7 @@ def extract(filepath: str | Path, limit: int | None = TEXT_LIMIT) -> AttachmentR
         elif suffix == ".csv":
             result.text = _read_csv(path)
         elif suffix == ".pdf":
-            result.text, result.warning = _read_pdf(path)
+            result.text, result.warning, result.ocr_pages = _read_pdf(path, ocr=ocr)
         elif suffix == ".docx":
             result.text = _read_docx(path)
         elif suffix in (".xlsx", ".xls"):
@@ -98,25 +102,62 @@ def _read_csv(path: Path) -> str:
 
 # Färre tecken än så på en sida med bild tolkas som en inskannad sida
 _SCANNED_PAGE_CHARS = 30
+# psm 1 rättar upp vridna sidor innan tolkningen
+_TESSERACT = ["tesseract", "stdin", "stdout", "-l", "swe+eng", "--psm", "1"]
+OCR_DPI = 300
+OCR_MAX_PAGES = 150          # per fil; längre tid än så stoppar postflödet för länge
+OCR_PAGE_TIMEOUT = 120       # sekunder
 
 
-def _read_pdf(path: Path) -> tuple[str, Optional[str]]:
-    """Returnerar (text, varning). Varningen anger sidor som inte gick att läsa."""
+def _ocr_page(path: Path, number: int) -> str:
+    """Tolkar en sida (1-baserat nummer) med tesseract. Inget skrivs till disk."""
+    import pymupdf
+    with pymupdf.open(str(path)) as document:
+        picture = document[number - 1].get_pixmap(dpi=OCR_DPI).tobytes("png")
+    done = subprocess.run(
+        _TESSERACT, input=picture, capture_output=True, check=True, timeout=OCR_PAGE_TIMEOUT,
+    )
+    return done.stdout.decode("utf-8", errors="replace").strip()
+
+
+def _try_ocr_page(path: Path, number: int) -> str:
+    try:
+        return _ocr_page(path, number)
+    except (subprocess.SubprocessError, OSError, ImportError, RuntimeError) as error:
+        logger.warning(f"[bilagor] OCR misslyckades på sida {number} i {path.name}: {error}")
+        return ""
+
+
+def _page_list(numbers: list[int]) -> str:
+    return ", ".join(str(n) for n in numbers)
+
+
+def _read_pdf(path: Path, ocr: bool = False) -> tuple[str, Optional[str], list[int]]:
+    """
+    Returnerar (text, varning, OCR-tolkade sidor). Varningen anger sidor som inte
+    gick att läsa. Med ocr=True tolkas inskannade sidor och texten sidmärks.
+    """
     import pdfplumber
-    pages, unread = [], []
+    pages, unread, interpreted = [], [], []
     with pdfplumber.open(str(path)) as pdf:
+        total = len(pdf.pages)
         for number, page in enumerate(pdf.pages, 1):
             text = (page.extract_text() or "").strip()
-            if not text or (len(text) < _SCANNED_PAGE_CHARS and page.images):
+            is_scanned = not text or (len(text) < _SCANNED_PAGE_CHARS and page.images)
+            if is_scanned and ocr and len(interpreted) < OCR_MAX_PAGES:
+                found = _try_ocr_page(path, number)
+                if len(found) > len(text):
+                    text, is_scanned = found, False
+                    interpreted.append(number)
+            if is_scanned:
                 unread.append(number)
             if text:
-                pages.append(text)
-        total = len(pdf.pages)
+                pages.append(f"[Sida {number}]\n{text}" if ocr else text)
     warning = None
     if unread:
-        numbers = ", ".join(str(n) for n in unread)
-        warning = f"sida {numbers} av {total} har ingen läsbar text (inskannad eller tom)"
-    return "\n\n".join(pages), warning
+        warning = (f"sida {_page_list(unread)} av {total} har ingen läsbar text "
+                   "(inskannad eller tom)")
+    return "\n\n".join(pages), warning, interpreted
 
 
 _WORD = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"

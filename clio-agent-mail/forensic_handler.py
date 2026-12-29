@@ -34,7 +34,9 @@ import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
-logger = logging.getLogger("clio-mail.forensic")
+import forensic_case
+
+logger =logging.getLogger("clio-mail.forensic")
 
 # ---------------------------------------------------------------------------
 # Konstanter
@@ -122,15 +124,22 @@ class AttachmentReading:
     text: str | None = None
     read: list[str] = field(default_factory=list)
     problems: list[str] = field(default_factory=list)
+    interpreted: list[str] = field(default_factory=list)   # "fil: sida 1, 2" tolkade med OCR
+    transcripts: dict = field(default_factory=dict)        # PDF-sökväg -> (text, OCR-sidor)
 
 
-def _read_one(meta) -> tuple[str | None, str | None]:
+def _read_one(meta, reading: AttachmentReading) -> tuple[str | None, str | None]:
     """Returnerar (text, problem) för en bilaga."""
     import attachments as _att
 
     if Path(meta.filename).suffix.lower() not in READABLE_SUFFIXES:
         return None, "formatet kan inte läsas"
-    result = _att.extract(meta.filepath, limit=None)
+    result = _att.extract(meta.filepath, limit=None, ocr=True)
+    if Path(meta.filename).suffix.lower() == ".pdf" and (result.text or "").strip():
+        reading.transcripts[meta.filepath] = (result.text, result.ocr_pages)
+    if result.ocr_pages:
+        pages = ", ".join(str(n) for n in result.ocr_pages)
+        reading.interpreted.append(f"{meta.filename}: sida {pages}")
     if result.error:
         logger.warning(f"[forensic] Kunde inte läsa bilaga {meta.filename}: {result.error}")
         return None, "filen kunde inte läsas"
@@ -151,7 +160,7 @@ def _read_attachments(mail_item) -> AttachmentReading:
     reading = AttachmentReading()
     combined = ""
     for meta in mail_item.attachments or []:
-        text, problem = _read_one(meta)
+        text, problem = _read_one(meta, reading)
         if text:
             part = f"--- Bilaga: {meta.filename} ---\n{text}"
             start = len(combined) + 2 if combined else 0
@@ -270,8 +279,9 @@ def _format_reply(
     sources: str | None,
     reading: AttachmentReading | None = None,
     question_omitted: int = 0,
+    stored: str = "",
 ) -> str:
-    """Formaterar det kompletta svaret."""
+    """Formaterar det kompletta svaret. stored: besked om var bilagorna sparats."""
     preview = question[:QUESTION_PREVIEW]
     if len(question) > QUESTION_PREVIEW:
         preview += f" … [{len(question)} tecken lästes]"
@@ -280,8 +290,15 @@ def _format_reply(
         body += (f"⚠️ Frågan var för lång: de sista {question_omitted} tecknen "
                  "lästes inte. Dela upp den i flera mail.\n\n")
     if reading and reading.read:
+        kept = "" if stored else ", men sparas med mailet på tjänstens server"
         body += (f"📎 Underlag ur bifogade filer: {', '.join(reading.read)}. De läggs inte in i "
-                 "sökindexet, men sparas med mailet på tjänstens server.\n\n")
+                 f"sökindexet{kept}.\n\n")
+    if stored:
+        body += f"📁 {stored}\n\n"
+    if reading and reading.interpreted:
+        body += ("🔎 Inskannade sidor har tolkats maskinellt. Kontrollera tal, datum och namn "
+                 "mot originalet:\n"
+                 + "".join(f"- {entry}\n" for entry in reading.interpreted) + "\n")
     if reading and reading.problems:
         body += ("⚠️ Dessa bilagor lästes inte, eller bara delvis:\n"
                  + "".join(f"- {problem}\n" for problem in reading.problems) + "\n")
@@ -299,7 +316,18 @@ def _format_reply(
 # Huvud-entry — anropas från handlers.py
 # ---------------------------------------------------------------------------
 
-def handle_forensic_query(mail_item, config, dry_run: bool = False) -> None:
+def _store_in_case(mail_item, reading: AttachmentReading, case_no: int | None) -> str:
+    """Sparar bilagorna i ärendets mapp. Returnerar beskedet till avsändaren."""
+    root = forensic_case.case_root()
+    if not (root and case_no and mail_item.attachments):
+        return ""
+    saved = forensic_case.store(root, case_no, mail_item.attachments, reading.transcripts)
+    folder = f"{forensic_case.case_prefix()}{case_no}/{forensic_case.INBOX_FOLDER}"
+    return f"Sparat i {folder}: {', '.join(saved)}"
+
+
+def handle_forensic_query(mail_item, config, dry_run: bool = False,
+                          case_no: int | None = None) -> None:
     """
     Hanterar ett mail från FORENSIC_SENDER.
     Svarar med forensisk RAG-analys och cc:ar Fredrik.
@@ -328,6 +356,7 @@ def handle_forensic_query(mail_item, config, dry_run: bool = False) -> None:
 
     # ── Lager 3: Bilageextraktion med injektionskontroll ─────────────────────
     reading = _read_attachments(mail_item)
+    stored  = "" if dry_run else _store_in_case(mail_item, reading, case_no)
 
     # ── RAG-fråga ─────────────────────────────────────────────────────────────
     # SearchError bubblar upp: mailet flaggas och Fredrik får en notis
@@ -337,6 +366,7 @@ def handle_forensic_query(mail_item, config, dry_run: bool = False) -> None:
         question, answer, sources,
         reading=reading,
         question_omitted=question_omitted,
+        stored=stored,
     )
 
     subject = f"Re: {mail_item.subject or 'Forensisk RAG-analys'}"
@@ -359,6 +389,8 @@ def handle_forensic_query(mail_item, config, dry_run: bool = False) -> None:
         cc_addrs=cc_list,
     )
     logger.info(f"[forensic] Svar skickat → {sender} (cc: {cc_list})")
+    if stored:
+        forensic_case.remove_server_copies(mail_item.attachments)
 
 
 def _send_injection_warning(mail_item, sender: str, config) -> None:

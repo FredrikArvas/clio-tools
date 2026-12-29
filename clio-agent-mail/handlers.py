@@ -22,6 +22,7 @@ from pathlib import Path
 
 import state
 import classifier
+import forensic_case
 import commands
 import smtp_client
 from llm import MODEL_HAIKU
@@ -92,7 +93,14 @@ def _handle_forensic_mail(mail_item, config, dry_run: bool):
     # Inget finally: avbryts processen (omstart) ska mailet stå kvar som NEW
     # och tas om av retry_unfinished_forensic_mails().
     try:
-        forensic_handler.handle_forensic_query(mail_item, config, dry_run=dry_run)
+        if not dry_run and _handle_case_answer(mail_item, config):
+            return
+        case_no = None if dry_run else _resolve_case(mail_item, config)
+        if case_no == _WAITING_FOR_CASE:
+            return
+        forensic_handler.handle_forensic_query(
+            mail_item, config, dry_run=dry_run, case_no=case_no,
+        )
     except Exception as e:
         logger.error(f"[forensic] Fel vid hantering av {mail_item.message_id}: {e}", exc_info=True)
         if not dry_run:
@@ -100,6 +108,71 @@ def _handle_forensic_mail(mail_item, config, dry_run: bool):
         return
     if not dry_run:
         state.update_status(mail_item.message_id, state.STATUS_SENT)
+
+
+_WAITING_FOR_CASE = -1
+
+
+def _handle_case_answer(mail_item, config) -> bool:
+    """
+    Är mailet svar på en ärendefråga? Ta i så fall upp det väntande mailet.
+    Returnerar True om mailet är förbrukat som svar.
+    """
+    asked = [getattr(mail_item, "in_reply_to", "") or ""]
+    asked += (getattr(mail_item, "references", "") or "").split()
+    waiting = state.get_mails_waiting_for_case([a.strip() for a in asked if a.strip()])
+    number = forensic_case.case_in_answer(mail_item.body)
+    if not waiting:
+        return False
+    if number is None:
+        # Svar utan nummer: fråga igen, så att det väntande mailet inte glöms bort
+        for mail_data in waiting:
+            original = _reconstruct_mail_item(mail_data, config)
+            _ask_for_case(original, config, forensic_case.case_root(), None)
+    state.update_status(mail_item.message_id, state.STATUS_SENT)
+    if number is None:
+        return True
+    for mail_data in waiting:
+        state.set_case(mail_data["message_id"], number)
+        state.update_status(mail_data["message_id"], state.STATUS_NEW)
+        original = _reconstruct_mail_item(mail_data, config)
+        original.skipped_attachments = json.loads(mail_data.get("skipped_attachments") or "[]")
+        _handle_forensic_mail(original, config, dry_run=False)
+    return True
+
+
+def _resolve_case(mail_item, config) -> int | None:
+    """
+    Ärendenumret för mailets bilagor. None om inget ärende behövs,
+    _WAITING_FOR_CASE om avsändaren har fått en fråga.
+    """
+    root = forensic_case.case_root()
+    known = state.get_case(mail_item.message_id)
+    if known or not (root and mail_item.attachments):
+        return known
+    number = forensic_case.case_in_mail(mail_item.subject, mail_item.body)
+    if number is not None and forensic_case.is_expected_case(root, number):
+        state.set_case(mail_item.message_id, number)
+        return number
+    _ask_for_case(mail_item, config, root, number)
+    return _WAITING_FOR_CASE
+
+
+def _ask_for_case(mail_item, config, root, number: int | None):
+    sender = _extract_email(mail_item.sender)
+    question_id = f"<clio-case-{uuid.uuid4()}@arvas.international>"
+    cc = config.get("mail", "forensic_cc", fallback="fredrik@arvas.international")
+    smtp_client.send_email(
+        config=config,
+        from_account_key="clio",
+        to_addr=sender,
+        subject=f"Re: {mail_item.subject or 'Din bilaga'}",
+        body=forensic_case.question_text(root, number),
+        message_id=question_id,
+        reply_to_message_id=mail_item.message_id,
+        cc_addrs=[cc] if cc.lower() != sender.lower() else [],
+    )
+    state.wait_for_case(mail_item.message_id, question_id)
 
 
 def _handle_forensic_failure(mail_item, config):

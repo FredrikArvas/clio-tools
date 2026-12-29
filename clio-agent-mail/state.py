@@ -25,6 +25,7 @@ STATUS_FLAGGED = "FLAGGED"
 STATUS_REJECTED = "REJECTED"
 STATUS_WAITING = "WAITING"  # Väntar på Fredriks vitlistningsbeslut
 STATUS_RETRY = "RETRY"      # Misslyckades en gång, tas om vid retry_at
+STATUS_CASE = "CASE"        # Väntar på att avsändaren anger ärendenummer
 
 
 def get_connection(db_path=None):
@@ -45,6 +46,8 @@ def _migrate(conn):
         ("mail",                 "direction",            "ALTER TABLE mail ADD COLUMN direction TEXT NOT NULL DEFAULT 'inbound'"),
         ("mail",                 "retry_at",             "ALTER TABLE mail ADD COLUMN retry_at TEXT"),
         ("mail",                 "skipped_attachments",  "ALTER TABLE mail ADD COLUMN skipped_attachments TEXT"),
+        ("mail",                 "case_no",              "ALTER TABLE mail ADD COLUMN case_no INTEGER"),
+        ("mail",                 "case_question_id",     "ALTER TABLE mail ADD COLUMN case_question_id TEXT"),
     ]
     for table, col, sql in migrations:
         # Kör bara om tabellen finns och kolumnen saknas
@@ -264,6 +267,42 @@ def save_skipped_attachments(message_id, names: list[str], db_path=None):
             "UPDATE mail SET skipped_attachments = ? WHERE message_id = ?",
             (json.dumps(names), message_id),
         )
+
+
+def wait_for_case(message_id, question_id: str, db_path=None):
+    """Lägger mailet åt sidan tills ärendefrågan (question_id) har besvarats."""
+    update_status(message_id, STATUS_CASE, db_path)
+    with get_connection(db_path) as conn:
+        conn.execute(
+            "UPDATE mail SET case_question_id = ? WHERE message_id = ?",
+            (question_id, message_id),
+        )
+
+
+def get_mails_waiting_for_case(question_ids: list[str], db_path=None) -> list:
+    """Mail som väntar på svar på någon av de angivna ärendefrågorna."""
+    if not question_ids:
+        return []
+    marks = ",".join("?" * len(question_ids))
+    with get_connection(db_path) as conn:
+        rows = conn.execute(
+            f"SELECT * FROM mail WHERE status = ? AND case_question_id IN ({marks}) ORDER BY id",
+            (STATUS_CASE, *question_ids),
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+
+def set_case(message_id, case_no: int, db_path=None):
+    with get_connection(db_path) as conn:
+        conn.execute("UPDATE mail SET case_no = ? WHERE message_id = ?", (case_no, message_id))
+
+
+def get_case(message_id, db_path=None) -> int | None:
+    with get_connection(db_path) as conn:
+        row = conn.execute(
+            "SELECT case_no FROM mail WHERE message_id = ?", (message_id,)
+        ).fetchone()
+        return row["case_no"] if row else None
 
 
 def save_approval(mail_id, draft, approval_message_id=None, fredrik_cc=None, db_path=None):

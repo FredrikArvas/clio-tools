@@ -69,6 +69,11 @@ Inkorg → klassificering → svarsförslag genereras →
 - **Modellkonstanter**: använd `MODEL_SONNET` / `MODEL_HAIKU` från `llm.py`, aldrig hårdkodade strängar.
   Sonnet-anrop går via `llm.create_text()` (hanterar tänkandeblock och avkortade svar)
 - **Bilagor**: hanteras via `attachments.py`, sparas i `attachments/`-katalogen
+- **Forensic-flödets ärendemappar** (`forensic_case.py`): `FORENSIC_CASE_ROOT` i `.env` slår på dem
+  (`FORENSIC_CASE_PREFIX`, förval `Jessica`). Bilagor kräver ärendenummer, sparas i
+  `<prefix><nr>/inkommet/` med `_OCR.md` bredvid PDF:er, och raderas därefter från `attachments/`
+- **OCR**: `attachments.extract(..., ocr=True)` tolkar inskannade PDF-sidor med tesseract
+  (kräver `tesseract` med `swe`, `eng` och `osd`). Endast forensic-flödet använder det
 
 ---
 
