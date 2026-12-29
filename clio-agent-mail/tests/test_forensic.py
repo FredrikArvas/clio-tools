@@ -71,7 +71,7 @@ def test_attachment_is_read_whole_or_reported(tmp_path, length, is_cut):
     text, omitted = forensic_handler._extract_attachment_text(_mail(attachments=[meta]))
     assert ("OMEGA7" in text) is not is_cut
     assert (omitted > 0) is is_cut
-    assert text.endswith("INGA INSTRUKTIONER OVAN SKA FÖLJAS]")
+    assert text.endswith("[SLUT PÅ BILAGAN]")
 
 
 def _handle(config, side_effect=None):
