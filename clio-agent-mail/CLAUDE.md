@@ -72,6 +72,10 @@ Inkorg → klassificering → svarsförslag genereras →
 - **Forensic-flödets ärendemappar** (`forensic_case.py`): `FORENSIC_CASE_ROOT` i `.env` slår på dem
   (`FORENSIC_CASE_PREFIX`, förval `Jessica`). Bilagor kräver ärendenummer, sparas i
   `<prefix><nr>/inkommet/` med `_OCR.md` bredvid PDF:er, och raderas därefter från `attachments/`
+- **Forensic-dialog**: ett svarsmail i tråden bygger på högst tre tidigare utbyten och trådens filer.
+  Följdfrågan skrivs om till en sökfråga med Haiku (`forensic_rewrite_model` i clio.config)
+- **Forensic-gallring** (`forensic_retention.py`): trådar äldre än `forensic_retention_days`
+  (förval 30, 0 stänger av) raderas permanent ur state.db, inkorg och Skickat. Ärendemapparna rörs inte
 - **OCR**: `attachments.extract(..., ocr=True)` tolkar inskannade PDF-sidor med tesseract
   (kräver `tesseract` med `swe`, `eng` och `osd`). Endast forensic-flödet använder det
 

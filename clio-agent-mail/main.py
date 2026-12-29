@@ -52,6 +52,7 @@ import smtp_client
 import approval as approval_module
 
 import handlers
+import forensic_retention
 
 logging.basicConfig(
     level=logging.DEBUG,
@@ -135,6 +136,7 @@ def run_cycle(config, dry_run: bool = False) -> bool:
     logger.info("─── Poll-cykel startar ───")
 
     handlers.retry_unfinished_forensic_mails(config, dry_run)
+    forensic_retention.run_if_due(config, dry_run)
 
     mail_items = poll_once(config)
     for item in mail_items:

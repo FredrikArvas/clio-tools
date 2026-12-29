@@ -270,11 +270,10 @@ def test_no_retry_when_sender_is_removed(database, config, monkeypatch):
     assert _status() == state.STATUS_FLAGGED
 
 
-@pytest.mark.parametrize("run", [forensic_handler._run_rag_query, forensic_handler._run_rag_sources])
-def test_search_excludes_case_material(run):
+def test_search_excludes_case_material():
     done = SimpleNamespace(returncode=0, stdout="svar", stderr="")
     with patch("subprocess.run", return_value=done) as process:
-        run("Vad säger lagen?")
+        forensic_handler._run_rag_query("Vad säger lagen?")
     assert "--exclude-confidential" in process.call_args.args[0]
 
 
@@ -285,11 +284,13 @@ def test_reply_does_not_claim_attachment_is_discarded():
     assert "a.txt" in reply and "sparas med mailet" in reply
 
 
-def test_missing_sources_are_reported():
-    failed = SimpleNamespace(returncode=1, stdout="", stderr="nere")
-    with patch("subprocess.run", return_value=failed):
-        sources = forensic_handler._run_rag_sources("fråga")
-    assert "kunde inte tas fram" in forensic_handler._format_reply("fråga", "svar", sources)
+def test_answer_and_sources_come_from_the_same_run():
+    output = "Söker …\n\nSvaret\n\n--- Källor ---\n  [0.7] Titel, s. 2\n\n[WD4TB1 tillgänglig] x"
+    done = SimpleNamespace(returncode=0, stdout=output, stderr="")
+    with patch("subprocess.run", return_value=done) as process:
+        answer, sources = forensic_handler._run_rag_query("fråga")
+    assert (answer, sources) == ("Svaret", "[0.7] Titel, s. 2")
+    process.assert_called_once()
 
 
 def test_failed_search_is_scheduled_for_retry(database, config):

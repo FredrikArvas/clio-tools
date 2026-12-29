@@ -40,6 +40,7 @@ def send_email(
     html_body: str = None,
     reply_to_addr: str = None,
     attachments: list = None,
+    log_subject: bool = True,
 ):
     """
     Skickar ett mail via SMTP.
@@ -52,6 +53,7 @@ def send_email(
     message_id          : eget Message-ID att sätta i headern (för approval-spårning)
     dry_run             : loggar utan att skicka
     attachments         : lista med sokvagar till filer att bifoga
+    log_subject         : False när ämnesraden kan innehålla känsligt innehåll
     """
     host = config.get("mail", "smtp_host")
     port = int(config.get("mail", "smtp_port"))
@@ -108,7 +110,8 @@ def send_email(
             server.ehlo()
             server.login(user, password)
             server.sendmail(user, all_recipients, raw_bytes)
-        logger.info(f"Mail skickat: {user} → {to_addr} | {subject[:60]}")
+        logger.info(f"Mail skickat: {user} → {to_addr}"
+                    + (f" | {subject[:60]}" if log_subject else ""))
     except smtplib.SMTPAuthenticationError as e:
         logger.error(f"SMTP-autentiseringsfel för {from_account_key}: {e}")
         raise

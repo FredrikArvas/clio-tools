@@ -111,8 +111,7 @@ def test_missing_root_fails_instead_of_creating_it(tmp_path):
 
 
 def _answer(item, config, **kwargs):
-    with patch("forensic_handler._run_rag_query", return_value="svar"), \
-         patch("forensic_handler._run_rag_sources", return_value=""), \
+    with patch("forensic_handler._run_rag_query", return_value=("svar", "")), \
          patch("smtp_client.send_email") as send:
         handlers._handle_forensic_mail(item, config, dry_run=False)
     return send

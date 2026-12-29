@@ -182,7 +182,7 @@ def _save_attachments(msg, attachments_dir: Path, message_id: str) -> List[Attac
             filepath=str(filepath),
             content_type=content_type,
         ))
-        logger.info(f"[bilagor] Sparad: {filepath}")
+        logger.debug(f"[bilagor] Sparad: {filepath}")
 
     return saved
 

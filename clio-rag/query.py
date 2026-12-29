@@ -156,6 +156,38 @@ def format_context(hits: list, is_ncc: bool = False) -> str:
     return "\n\n".join(parts)
 
 
+REWRITE_PROMPT = """\
+Du får en tidigare dialog och en följdfråga. Skriv om följdfrågan till en fristående sökfråga
+som går att förstå utan dialogen, på samma språk. Besvara den inte. Skriv bara sökfrågan.
+"""
+REWRITE_HISTORY_MAX = 4000   # tecken per tidigare meddelande
+
+
+def log_tokens(step: str, message) -> None:
+    usage = message.usage
+    print(f"TOKENS {step}: model={message.model} in={usage.input_tokens} "
+          f"out={usage.output_tokens}", file=sys.stderr)
+
+
+def rewrite_question(question: str, history: list[dict], model: str) -> str:
+    """Gör en följdfråga till en fristående sökfråga."""
+    dialog = "\n\n".join(
+        f"{m.get('role')}: {m.get('content', '')[:REWRITE_HISTORY_MAX]}" for m in history[-6:]
+    )
+    message = anthropic.Anthropic().messages.create(
+        model=model,
+        max_tokens=300,
+        system=REWRITE_PROMPT,
+        messages=[{"role": "user",
+                   "content": f"Dialog:\n{dialog}\n\nFöljdfråga: {question}"}],
+    )
+    log_tokens("sökfråga", message)
+    rewritten = message.content[0].text.strip()
+    if not rewritten:
+        raise RuntimeError("Tom sökfråga efter omskrivning")
+    return rewritten
+
+
 def ask_claude(
     question: str,
     context: str,
@@ -206,6 +238,7 @@ def ask_claude(
         system=system,
         messages=messages,
     )
+    log_tokens("svar", message)
     answer = message.content[0].text
     if message.stop_reason == "max_tokens":
         answer += f"\n\n{TRUNCATED_WARNING}"
@@ -257,6 +290,10 @@ def main() -> None:
     parser.add_argument("--collection",      help="Välj collection direkt")
     parser.add_argument("--no-source",       action="store_true", help="Visa inte källförteckning")
     parser.add_argument("--history",         help="JSON-sträng med konversationshistorik")
+    parser.add_argument("--history-stdin",  action="store_true",
+                        help="Läs konversationshistoriken (JSON) från stdin")
+    parser.add_argument("--rewrite-model",
+                        help="Modell som gör följdfrågan till en fristående sökfråga")
     parser.add_argument("--attachment-text", help="Extraherad text från bifogad fil")
     parser.add_argument("--exclude-confidential", action="store_true",
                         help="Sök inte i material märkt sensitivity=confidential")
@@ -288,6 +325,9 @@ def main() -> None:
         except json.JSONDecodeError:
             pass
 
+    if args.history_stdin:
+        history = json.loads(sys.stdin.read())   # trasig indata ska ge fel, inte tom historik
+
     print(f"\nFråga: {question}")
     print(f"Collection: {collection}")
     if history:
@@ -296,7 +336,11 @@ def main() -> None:
         print(f"Bilaga: {len(args.attachment_text)} tecken")
     print("Söker …")
 
-    vector  = embed_query(question)
+    search_text = question
+    if history and args.rewrite_model:
+        search_text = rewrite_question(question, history, args.rewrite_model)
+
+    vector  = embed_query(search_text)
     hits    = search_qdrant(vector, top_k=args.top, title_filter=args.book, collection=collection,
                             exclude_confidential=args.exclude_confidential)
 

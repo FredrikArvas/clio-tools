@@ -48,6 +48,7 @@ def _migrate(conn):
         ("mail",                 "skipped_attachments",  "ALTER TABLE mail ADD COLUMN skipped_attachments TEXT"),
         ("mail",                 "case_no",              "ALTER TABLE mail ADD COLUMN case_no INTEGER"),
         ("mail",                 "case_question_id",     "ALTER TABLE mail ADD COLUMN case_question_id TEXT"),
+        ("mail",                 "saved_files",          "ALTER TABLE mail ADD COLUMN saved_files TEXT"),
     ]
     for table, col, sql in migrations:
         # Kör bara om tabellen finns och kolumnen saknas
@@ -303,6 +304,63 @@ def get_case(message_id, db_path=None) -> int | None:
             "SELECT case_no FROM mail WHERE message_id = ?", (message_id,)
         ).fetchone()
         return row["case_no"] if row else None
+
+
+# ── Forensic-trådar ───────────────────────────────────────────────────────────
+
+def save_files(message_id, names: list[str], db_path=None):
+    """Sparar vilka filer i ärendemappen som hör till mailet."""
+    with get_connection(db_path) as conn:
+        conn.execute("UPDATE mail SET saved_files = ? WHERE message_id = ?",
+                     (json.dumps(names), message_id))
+
+
+def get_mail(message_id, db_path=None) -> dict | None:
+    with get_connection(db_path) as conn:
+        row = conn.execute("SELECT * FROM mail WHERE message_id = ?", (message_id,)).fetchone()
+        return dict(row) if row else None
+
+
+def get_forensic_exchanges(message_id, db_path=None) -> list[tuple[dict, dict]]:
+    """
+    Tidigare besvarade (fråga, svar) i samma tråd som message_id, äldst först.
+    Bara mail från samma avsändare räknas.
+    """
+    with get_connection(db_path) as conn:
+        current = conn.execute(
+            "SELECT id, thread_id, sender FROM mail WHERE message_id = ?", (message_id,)
+        ).fetchone()
+        if not current:
+            return []
+        rows = [dict(r) for r in conn.execute(
+            "SELECT * FROM mail WHERE thread_id = ? AND action = 'FORENSIC_RAG' ORDER BY id",
+            (current["thread_id"],),
+        )]
+    answers = {r["in_reply_to"]: r for r in rows if r["direction"] == "outbound"}
+    return [
+        (r, answers[r["message_id"]]) for r in rows
+        if r["direction"] == "inbound" and r["id"] < current["id"]
+        and r["sender"] == current["sender"] and r["message_id"] in answers
+    ]
+
+
+def get_expired_forensic_mails(older_than: datetime, db_path=None) -> list:
+    """Alla forensic-mail i trådar vars senaste mail är äldre än gränsen."""
+    with get_connection(db_path) as conn:
+        rows = conn.execute(
+            """SELECT * FROM mail WHERE action = 'FORENSIC_RAG' AND thread_id IN (
+                   SELECT thread_id FROM mail WHERE action = 'FORENSIC_RAG'
+                   GROUP BY thread_id HAVING MAX(created_at) < ?)""",
+            (older_than.isoformat(),),
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+
+def delete_mails(message_ids: list[str], db_path=None):
+    """Raderar mailraderna och skriver över innehållet i databasfilen."""
+    with get_connection(db_path) as conn:
+        conn.execute("PRAGMA secure_delete = ON")
+        conn.executemany("DELETE FROM mail WHERE message_id = ?", [(m,) for m in message_ids])
 
 
 def save_approval(mail_id, draft, approval_message_id=None, fredrik_cc=None, db_path=None):

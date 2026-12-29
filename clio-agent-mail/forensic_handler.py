@@ -22,19 +22,26 @@ Systemdesign:
   - Frågorna ska gälla metod, forskning och rätt — inte enskilda patienter
   - Svaret inkluderar alltid ett GDPR-påminnelseblock
   - Bilagor: temporär kontext för ett svar, indexeras aldrig i Qdrant
+  - Dialog: ett svarsmail bygger på trådens tidigare utbyten och filer
+  - Gallring: se forensic_retention.py
 """
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import re
 import subprocess
 import sys
+import uuid
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from pathlib import Path
+from types import SimpleNamespace
 
 import forensic_case
+import state
 
 logger =logging.getLogger("clio-mail.forensic")
 
@@ -45,6 +52,9 @@ logger =logging.getLogger("clio-mail.forensic")
 RAG_DIR             = Path(__file__).parent.parent / "clio-rag"
 FORENSIC_COLLECTION = "clio_forensic_bge"
 TOP_K               = 6
+MODEL_REWRITE       = "claude-haiku-4-5-20251001"  # gör följdfrågor till sökfrågor
+HISTORY_EXCHANGES   = 3      # tidigare utbyten som följer med en följdfråga
+HISTORY_ANSWER_MAX  = 8000   # tecken per tidigare svar
 # Gränserna håller argumenten till query.py under Linux tak på 128 KiB per argument.
 # ATTACHMENT_TEXT_MAX får inte överstiga motsvarande gräns i clio-rag/query.py.
 QUESTION_MAX        = 12000  # max tecken av frågan (ämne + brödtext)
@@ -125,6 +135,7 @@ class AttachmentReading:
     problems: list[str] = field(default_factory=list)
     interpreted: list[str] = field(default_factory=list)   # "fil: sida 1, 2" tolkade med OCR
     transcripts: dict = field(default_factory=dict)        # PDF-sökväg -> (text, OCR-sidor)
+    earlier: list[str] = field(default_factory=list)       # lästa filer från tidigare i tråden
 
 
 def _read_one(meta, reading: AttachmentReading) -> tuple[str | None, str | None]:
@@ -140,25 +151,29 @@ def _read_one(meta, reading: AttachmentReading) -> tuple[str | None, str | None]
         pages = ", ".join(str(n) for n in result.ocr_pages)
         reading.interpreted.append(f"{meta.filename}: sida {pages}")
     if result.error:
-        logger.warning(f"[forensic] Kunde inte läsa bilaga {meta.filename}: {result.error}")
+        logger.warning("[forensic] En bilaga kunde inte läsas")
         return None, "filen kunde inte läsas"
     if not (result.text or "").strip():
         return None, result.warning or "ingen läsbar text"
     if _check_injection(result.text):
-        logger.warning(f"[forensic] ⚠️ Injektionsmönster i {meta.filename} — bilagan ignoreras")
+        logger.warning("[forensic] ⚠️ Injektionsmönster i en bilaga — den ignoreras")
         return None, "innehåller text som liknar instruktioner till ett AI-system och ignorerades"
-    logger.info(f"[forensic] Bilaga extraherad: {meta.filename} ({len(result.text)} tecken)")
+    logger.info(f"[forensic] Bilaga extraherad ({len(result.text)} tecken)")
     return result.text, result.warning
 
 
-def _read_attachments(mail_item) -> AttachmentReading:
+def _read_attachments(mail_item, earlier=()) -> AttachmentReading:
     """
-    Läser bilagorna som temporär kontext — de lagras aldrig i Qdrant.
-    Varje bilaga som inte läses helt redovisas i problems.
+    Läser mailets bilagor och trådens tidigare filer som temporär kontext — de lagras
+    aldrig i Qdrant. Varje fil som inte läses helt redovisas i problems.
     """
     reading = AttachmentReading()
     combined = ""
-    for meta in mail_item.attachments or []:
+    current = [(meta, reading.read) for meta in mail_item.attachments or []]
+    for meta, read_names in current + [(meta, reading.earlier) for meta in earlier]:
+        if not Path(meta.filepath).exists() and read_names is reading.earlier:
+            reading.problems.append(f"{meta.filename}: finns inte längre i ärendemappen")
+            continue
         text, problem = _read_one(meta, reading)
         if text:
             part = f"--- Bilaga: {meta.filename} ---\n{text}"
@@ -169,7 +184,7 @@ def _read_attachments(mail_item) -> AttachmentReading:
                 if start + len(part) > ATTACHMENT_TEXT_MAX:
                     cut = start + len(part) - ATTACHMENT_TEXT_MAX
                     problem = f"bara början lästes, de sista {cut} tecknen utelämnades"
-                reading.read.append(meta.filename)
+                read_names.append(meta.filename)
             combined = f"{combined}\n\n{part}" if combined else part
         if problem:
             reading.problems.append(f"{meta.filename}: {problem}")
@@ -187,27 +202,82 @@ def _read_attachments(mail_item) -> AttachmentReading:
 
 
 # ---------------------------------------------------------------------------
+# Tråden
+# ---------------------------------------------------------------------------
+
+@dataclass
+class ThreadContext:
+    """Vad en följdfråga får bygga på."""
+    is_reply: bool = False
+    history: list[dict] = field(default_factory=list)
+    files: list = field(default_factory=list)   # tidigare filer, nyaste först
+    used: int = 0
+    omitted: int = 0
+
+
+def _is_reply(mail_item) -> bool:
+    row = state.get_mail(mail_item.message_id) or {}
+    return bool(row.get("in_reply_to") or getattr(mail_item, "in_reply_to", "")
+                or getattr(mail_item, "references", ""))
+
+
+def _past_question(row: dict) -> str:
+    item = SimpleNamespace(subject=row["subject"], body=row["body"])
+    return _extract_question(item, is_reply=bool(row["in_reply_to"]))[0]
+
+
+def _thread_context(mail_item, case_no: int | None) -> ThreadContext:
+    exchanges = state.get_forensic_exchanges(mail_item.message_id)
+    used = exchanges[-HISTORY_EXCHANGES:]
+    context = ThreadContext(is_reply=_is_reply(mail_item), used=len(used),
+                            omitted=len(exchanges) - len(used))
+    for question, answer in used:
+        text = answer["body"]
+        if len(text) > HISTORY_ANSWER_MAX:
+            text = text[:HISTORY_ANSWER_MAX] + " … [förkortat]"
+        context.history += [{"role": "user", "content": _past_question(question)},
+                            {"role": "assistant", "content": text}]
+
+    # Filer följer tråden, men blandas inte mellan ärenden
+    root = forensic_case.case_root()
+    seen = set()
+    for question, _ in reversed(exchanges):
+        if not (root and case_no and question["case_no"] == case_no):
+            continue
+        for name in json.loads(question["saved_files"] or "[]"):
+            if name not in seen:
+                seen.add(name)
+                path = forensic_case.inbox_folder(root, case_no) / name
+                context.files.append(SimpleNamespace(filename=name, filepath=str(path)))
+    return context
+
+
+# ---------------------------------------------------------------------------
 # Hjälpfunktioner
 # ---------------------------------------------------------------------------
 
-def _extract_question(mail_item) -> tuple[str, int]:
+def _extract_question(mail_item, is_reply: bool = False) -> tuple[str, int]:
     """
     Bygger frågesträngen ur ämne + hela brödtexten, utan citerade rader
     och signatur. Returnerar (fråga, antal utelämnade tecken).
+    I ett svarsmail räknas bara det nyskrivna; ämnet används om texten är tom.
     """
     subject_clean = re.sub(
-        r"^(Re|Fwd|Fw|Sv|VS):\s*", "", mail_item.subject or "", flags=re.IGNORECASE
+        r"^((Re|Fwd|Fw|Sv|VS):\s*)+", "", mail_item.subject or "", flags=re.IGNORECASE
     ).strip()
 
     body_lines: list[str] = []
-    for line in (mail_item.body or "").splitlines():
+    text = forensic_case.reply_text(mail_item.body) if is_reply else (mail_item.body or "")
+    for line in text.splitlines():
         if line.rstrip() == "--":   # signaturavskiljare
             break
         if line.strip() and not line.startswith(">"):
             body_lines.append(line.strip())
     body = "\n".join(body_lines)
 
-    if body and body.lower() != subject_clean.lower():
+    if is_reply and body:
+        question = body
+    elif body and body.lower() != subject_clean.lower():
         question = f"{subject_clean}\n{body}".strip()
     else:
         question = subject_clean
@@ -228,8 +298,8 @@ class SearchError(RuntimeError):
     """Sökningen eller svarssyntesen misslyckades; mailet är inte besvarat."""
 
 
-def _run_query_script(question: str, extra: list[str]) -> str:
-    """Kör query.py mot clio_forensic_bge och returnerar stdout."""
+def _run_query_script(question: str, extra: list[str], history: list[dict]) -> str:
+    """Kör query.py mot clio_forensic_bge och returnerar stdout. Historiken går via stdin."""
     cmd = [
         sys.executable, str(RAG_DIR / "query.py"),
         "--q",          question,
@@ -240,45 +310,50 @@ def _run_query_script(question: str, extra: list[str]) -> str:
     ]
     env = os.environ.copy()
     env["PYTHONPATH"] = str(RAG_DIR)
+    env["PYTHONIOENCODING"] = "utf-8"
     try:
         result = subprocess.run(
-            cmd, capture_output=True, text=True,
+            cmd, capture_output=True, text=True, encoding="utf-8",
+            input=json.dumps(history) if history else None,
             timeout=QUERY_TIMEOUT, cwd=str(RAG_DIR), env=env,
         )
     except (subprocess.TimeoutExpired, OSError) as error:
         raise SearchError(f"query.py: {type(error).__name__}") from error
     if result.returncode != 0:
-        raise SearchError(f"query.py fel: {result.stderr[-500:]}")
+        raise SearchError(f"query.py fel: {(result.stderr or '')[-500:]}")
+    for line in (result.stderr or "").splitlines():
+        if line.startswith("TOKENS "):
+            logger.info(f"[forensic] {line}")
     return result.stdout or ""
 
 
-def _run_rag_query(question: str, attachment_text: str | None = None) -> str:
-    """Returnerar svaret. Kastar SearchError om inget svar kunde tas fram."""
-    extra = ["--no-source", "--max-tokens", str(ANSWER_MAX_TOKENS)]  # källorna tas separat
+def _run_rag_query(question: str, attachment_text: str | None = None,
+                   history: list[dict] | None = None,
+                   rewrite_model: str = MODEL_REWRITE) -> tuple[str, str]:
+    """
+    Returnerar (svar, källförteckning) ur samma sökning.
+    Kastar SearchError om inget svar kunde tas fram.
+    """
+    extra = ["--max-tokens", str(ANSWER_MAX_TOKENS)]
     if attachment_text:
         extra += ["--attachment-text", attachment_text]
-    return _strip_query_preamble(_run_query_script(question, extra))
-
-
-def _run_rag_sources(question: str) -> str | None:
-    """Källförteckningen, eller None om den inte kunde tas fram."""
-    try:
-        output = _run_query_script(question, [])
-    except SearchError as error:
-        logger.warning(f"[forensic] Källförteckningen kunde inte tas fram: {error}")
-        return None
-    if "--- Källor ---" in output:
-        return output.rsplit("--- Källor ---", 1)[1].strip()
-    return ""
+    if history:
+        extra += ["--history-stdin", "--rewrite-model", rewrite_model]
+    output = _strip_query_preamble(_run_query_script(question, extra, history or []))
+    answer, marker, sources = output.rpartition("--- Källor ---")
+    if not marker:
+        return output, ""
+    return answer.strip(), sources.split("\n[WD4TB1")[0].strip()
 
 
 def _format_reply(
     question: str,
     answer: str,
-    sources: str | None,
+    sources: str,
     reading: AttachmentReading | None = None,
     question_omitted: int = 0,
     stored: str = "",
+    thread: ThreadContext | None = None,
 ) -> str:
     """Formaterar det kompletta svaret. stored: besked om var bilagorna sparats."""
     preview = question[:QUESTION_PREVIEW]
@@ -288,6 +363,16 @@ def _format_reply(
     if question_omitted:
         body += (f"⚠️ Frågan var för lång: de sista {question_omitted} tecknen "
                  "lästes inte. Dela upp den i flera mail.\n\n")
+    if thread and thread.used:
+        body += f"💬 Följdfråga: {thread.used} tidigare utbyten i tråden användes."
+        if thread.omitted:
+            body += f" {thread.omitted} äldre utelämnades."
+        body += "\n\n"
+    elif thread and thread.is_reply:
+        body += ("⚠️ Jag hittar ingen tidigare dialog i den här tråden, så frågan är "
+                 "besvarad utan sammanhang.\n\n")
+    if reading and reading.earlier:
+        body += f"📎 Underlag från tidigare i tråden: {', '.join(reading.earlier)}\n\n"
     if reading and reading.read:
         kept = "" if stored else ", men sparas med mailet på tjänstens server"
         body += (f"📎 Underlag ur bifogade filer: {', '.join(reading.read)}. De läggs inte in i "
@@ -305,8 +390,6 @@ def _format_reply(
     body += answer
     if sources:
         body += f"\n\n--- Källor ---\n{sources}"
-    elif sources is None:
-        body += "\n\n⚠️ Källförteckningen kunde inte tas fram."
     body += _GDPR_REMINDER
     return body
 
@@ -320,7 +403,10 @@ def _store_in_case(mail_item, reading: AttachmentReading, case_no: int | None) -
     root = forensic_case.case_root()
     if not (root and case_no and mail_item.attachments):
         return ""
-    saved = forensic_case.store(root, case_no, mail_item.attachments, reading.transcripts)
+    readable: list[str] = []
+    saved = forensic_case.store(root, case_no, mail_item.attachments, reading.transcripts,
+                                readable=readable)
+    state.save_files(mail_item.message_id, readable)
     folder = f"{forensic_case.case_prefix()}{case_no}/{forensic_case.INBOX_FOLDER}"
     return f"Sparat i {folder}: {', '.join(saved)}"
 
@@ -347,12 +433,14 @@ def handle_forensic_query(mail_item, config, dry_run: bool = False,
     from helpers import _extract_email
 
     sender   = _extract_email(mail_item.sender)
-    question, question_omitted = _extract_question(mail_item)
+    is_reply = _is_reply(mail_item)
+    question, question_omitted = _extract_question(mail_item, is_reply)
 
-    logger.info(f"[forensic] Fråga från {sender}: {question[:80]}")
+    logger.info(f"[forensic] Fråga från {sender} ({len(question)} tecken)")
 
     # ── Lager 2: Injektionskontroll på mail-body ─────────────────────────────
-    mail_body = mail_item.body or ""
+    # I ett svar kontrolleras bara det nyskrivna: citatet skickas inte vidare
+    mail_body = forensic_case.reply_text(mail_item.body) if is_reply else (mail_item.body or "")
     if _check_injection(f"{mail_item.subject or ''} {mail_body}"):
         logger.warning(f"[forensic] ⚠️ Injektionsmönster i mail från {sender} — avvisar")
         if not dry_run:
@@ -360,28 +448,32 @@ def handle_forensic_query(mail_item, config, dry_run: bool = False,
         return
 
     # ── Lager 3: Bilageextraktion med injektionskontroll ─────────────────────
-    reading = _read_attachments(mail_item)
+    thread  = _thread_context(mail_item, case_no or state.get_case(mail_item.message_id))
+    reading = _read_attachments(mail_item, earlier=thread.files)
     stored  = "" if dry_run else _store_in_case(mail_item, reading, case_no)
 
     # ── RAG-fråga ─────────────────────────────────────────────────────────────
     # SearchError bubblar upp: mailet flaggas och Fredrik får en notis
-    answer  = _run_rag_query(question, attachment_text=reading.text)
-    sources = _run_rag_sources(question)
-    body    = _format_reply(
+    answer, sources = _run_rag_query(
+        question, attachment_text=reading.text, history=thread.history,
+        rewrite_model=config.get("mail", "forensic_rewrite_model", fallback=MODEL_REWRITE),
+    )
+    body = _format_reply(
         question, answer, sources,
         reading=reading,
         question_omitted=question_omitted,
         stored=stored,
+        thread=thread,
     )
 
     subject = f"Re: {mail_item.subject or 'Forensisk RAG-analys'}"
 
     if dry_run:
-        logger.info(f"[forensic] DRY-RUN — skulle skickat till {sender}\n{body[:300]}")
+        logger.info(f"[forensic] DRY-RUN — skulle skickat till {sender}")
         return
 
     # ── Skicka svar ───────────────────────────────────────────────────────────
-    cc_list = copy_addresses(config, sender)
+    answer_id = f"<clio-forensic-{uuid.uuid4()}@arvas.international>"
 
     # Sändningsfel får bubbla upp, så att mailet inte markeras som besvarat
     smtp_client.send_email(
@@ -390,11 +482,30 @@ def handle_forensic_query(mail_item, config, dry_run: bool = False,
         to_addr=sender,
         subject=subject,
         body=body,
-        cc_addrs=cc_list,
+        cc_addrs=copy_addresses(config, sender),
+        message_id=answer_id,
+        reply_to_message_id=mail_item.message_id,
+        log_subject=False,
     )
-    logger.info(f"[forensic] Svar skickat → {sender} (cc: {cc_list})")
+    logger.info(f"[forensic] Svar skickat → {sender}")
+    _save_answer(mail_item, answer_id, subject, answer)
     if stored:
         forensic_case.remove_server_copies(mail_item.attachments)
+
+
+def _save_answer(mail_item, answer_id: str, subject: str, answer: str):
+    """Sparar svaret i tråden, så att en följdfråga kan bygga på det."""
+    question = state.get_mail(mail_item.message_id)
+    if not question:
+        return
+    state.save_mail(
+        message_id=answer_id, account=mail_item.account, sender="clio",
+        subject=subject, body=answer,
+        date_received=datetime.now(timezone.utc).isoformat(),
+        status=state.STATUS_SENT, action="FORENSIC_RAG",
+        thread_id=question["thread_id"], in_reply_to=mail_item.message_id,
+        direction="outbound",
+    )
 
 
 def _send_injection_warning(mail_item, sender: str, config) -> None:
@@ -417,5 +528,7 @@ def _send_injection_warning(mail_item, sender: str, config) -> None:
         subject=subject,
         body=body,
         cc_addrs=copy_addresses(config, sender),
+        reply_to_message_id=mail_item.message_id,
+        log_subject=False,
     )
     logger.info(f"[forensic] Injektionsvarning skickad → {sender}")

@@ -85,7 +85,9 @@ def _handle_forensic_mail(mail_item, config, dry_run: bool):
             date_received=mail_item.date_received,
             status=state.STATUS_NEW,
             action="FORENSIC_RAG",
-            thread_id=mail_item.message_id,
+            thread_id=state.resolve_thread_id(
+                getattr(mail_item, "in_reply_to", ""), getattr(mail_item, "references", ""),
+            ) or mail_item.message_id,
             in_reply_to=getattr(mail_item, "in_reply_to", None),
         )
         if getattr(mail_item, "skipped_attachments", None):
@@ -128,7 +130,8 @@ def _handle_case_answer(mail_item, config) -> bool:
         # Svar utan nummer: fråga igen, så att det väntande mailet inte glöms bort
         for mail_data in waiting:
             original = _reconstruct_mail_item(mail_data, config)
-            _ask_for_case(original, config, forensic_case.case_root(), None)
+            _ask_for_case(original, config,
+                          forensic_case.question_text(forensic_case.case_root(), None))
     state.update_status(mail_item.message_id, state.STATUS_SENT)
     if number is None:
         return True
@@ -148,17 +151,34 @@ def _resolve_case(mail_item, config) -> int | None:
     """
     root = forensic_case.case_root()
     known = state.get_case(mail_item.message_id)
-    if known or not (root and mail_item.attachments):
+    if known or not root:
         return known
-    number = forensic_case.case_in_mail(mail_item.subject, mail_item.body)
+    numbers = forensic_case.case_numbers(mail_item.subject, mail_item.body)
+    thread_case = _thread_case(mail_item.message_id)
+    if thread_case:
+        if numbers - {thread_case}:
+            text = forensic_case.other_case_text(thread_case, numbers - {thread_case})
+            _ask_for_case(mail_item, config, text)
+            return _WAITING_FOR_CASE
+        state.set_case(mail_item.message_id, thread_case)
+        return thread_case
+    if not mail_item.attachments:
+        return None
+    number = numbers.pop() if len(numbers) == 1 else None
     if number is not None and forensic_case.is_expected_case(root, number):
         state.set_case(mail_item.message_id, number)
         return number
-    _ask_for_case(mail_item, config, root, number)
+    _ask_for_case(mail_item, config, forensic_case.question_text(root, number))
     return _WAITING_FOR_CASE
 
 
-def _ask_for_case(mail_item, config, root, number: int | None):
+def _thread_case(message_id: str) -> int | None:
+    """Ärendenumret från trådens senaste besvarade fråga som hade något."""
+    cases = [q["case_no"] for q, _ in state.get_forensic_exchanges(message_id) if q["case_no"]]
+    return cases[-1] if cases else None
+
+
+def _ask_for_case(mail_item, config, text: str):
     import forensic_handler
     sender = _extract_email(mail_item.sender)
     question_id = f"<clio-case-{uuid.uuid4()}@arvas.international>"
@@ -167,10 +187,11 @@ def _ask_for_case(mail_item, config, root, number: int | None):
         from_account_key="clio",
         to_addr=sender,
         subject=f"Re: {mail_item.subject or 'Din bilaga'}",
-        body=forensic_case.question_text(root, number),
+        body=text,
         message_id=question_id,
         reply_to_message_id=mail_item.message_id,
         cc_addrs=forensic_handler.copy_addresses(config, sender),
+        log_subject=False,
     )
     state.wait_for_case(mail_item.message_id, question_id)
 
@@ -213,6 +234,7 @@ def _send_forensic_failure_notice(mail_item, config):
             f"Vi har försökt två gånger. {about_admin}"
         ),
         reply_to_message_id=mail_item.message_id,
+        log_subject=False,
     )
 
 
