@@ -159,9 +159,9 @@ def _resolve_case(mail_item, config) -> int | None:
 
 
 def _ask_for_case(mail_item, config, root, number: int | None):
+    import forensic_handler
     sender = _extract_email(mail_item.sender)
     question_id = f"<clio-case-{uuid.uuid4()}@arvas.international>"
-    cc = config.get("mail", "forensic_cc", fallback="fredrik@arvas.international")
     smtp_client.send_email(
         config=config,
         from_account_key="clio",
@@ -170,7 +170,7 @@ def _ask_for_case(mail_item, config, root, number: int | None):
         body=forensic_case.question_text(root, number),
         message_id=question_id,
         reply_to_message_id=mail_item.message_id,
-        cc_addrs=[cc] if cc.lower() != sender.lower() else [],
+        cc_addrs=forensic_handler.copy_addresses(config, sender),
     )
     state.wait_for_case(mail_item.message_id, question_id)
 

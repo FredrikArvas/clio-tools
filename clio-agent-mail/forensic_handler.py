@@ -10,7 +10,7 @@ Flöde:
   3. Extrahera bilagor som temporär kontext (Scenario A — lagras ej i Qdrant)
   4. Anropa clio-rag/query.py mot clio_forensic_bge med optional --attachment-text
   5. Formatera svar med källhänvisning
-  6. Skicka via smtp_client (cc Fredrik)
+  6. Skicka via smtp_client (kopia bara om forensic_cc är satt i clio.config)
 
 Säkerhetslager:
   1. Avsändarkontroll — handled in handlers.py before this module is called
@@ -45,7 +45,6 @@ logger =logging.getLogger("clio-mail.forensic")
 RAG_DIR             = Path(__file__).parent.parent / "clio-rag"
 FORENSIC_COLLECTION = "clio_forensic_bge"
 TOP_K               = 6
-CC_FREDRIK          = "fredrik@arvas.international"
 # Gränserna håller argumenten till query.py under Linux tak på 128 KiB per argument.
 # ATTACHMENT_TEXT_MAX får inte överstiga motsvarande gräns i clio-rag/query.py.
 QUESTION_MAX        = 12000  # max tecken av frågan (ämne + brödtext)
@@ -326,11 +325,17 @@ def _store_in_case(mail_item, reading: AttachmentReading, case_no: int | None) -
     return f"Sparat i {folder}: {', '.join(saved)}"
 
 
+def copy_addresses(config, sender: str) -> list[str]:
+    """Kopiemottagare för tjänstens mail till avsändaren. Ingen om forensic_cc saknas."""
+    copy_to = config.get("mail", "forensic_cc", fallback="").strip()
+    return [copy_to] if copy_to and copy_to.lower() != sender.lower() else []
+
+
 def handle_forensic_query(mail_item, config, dry_run: bool = False,
                           case_no: int | None = None) -> None:
     """
     Hanterar ett mail från FORENSIC_SENDER.
-    Svarar med forensisk RAG-analys och cc:ar Fredrik.
+    Svarar med forensisk RAG-analys.
 
     Säkerhetslager:
       1. Avsändarkontroll görs i handlers.py innan detta anropas.
@@ -376,8 +381,7 @@ def handle_forensic_query(mail_item, config, dry_run: bool = False,
         return
 
     # ── Skicka svar ───────────────────────────────────────────────────────────
-    fredrik_addr = config.get("mail", "forensic_cc", fallback=CC_FREDRIK)
-    cc_list      = [fredrik_addr] if sender.lower() != fredrik_addr.lower() else []
+    cc_list = copy_addresses(config, sender)
 
     # Sändningsfel får bubbla upp, så att mailet inte markeras som besvarat
     smtp_client.send_email(
@@ -398,8 +402,7 @@ def _send_injection_warning(mail_item, sender: str, config) -> None:
     import smtp_client
     from helpers import _extract_email
 
-    fredrik_addr = config.get("mail", "forensic_cc", fallback=CC_FREDRIK)
-    subject      = f"Re: {mail_item.subject or 'Din förfrågan'}"
+    subject = f"Re: {mail_item.subject or 'Din förfrågan'}"
     body = (
         "Ditt mail kunde inte behandlas eftersom det innehöll text som "
         "liknar instruktioner till AI-system. Vänligen kontrollera innehållet "
@@ -413,6 +416,6 @@ def _send_injection_warning(mail_item, sender: str, config) -> None:
         to_addr=sender,
         subject=subject,
         body=body,
-        cc_addrs=[fredrik_addr] if sender.lower() != fredrik_addr.lower() else [],
+        cc_addrs=copy_addresses(config, sender),
     )
     logger.info(f"[forensic] Injektionsvarning skickad → {sender}")

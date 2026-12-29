@@ -163,6 +163,17 @@ def test_answer_line_starting_like_the_preamble_is_kept():
     assert answer == "Första raden\nBilaga: enligt den\nSista raden"
 
 
+@pytest.mark.parametrize("configured, expected", [
+    (None, []),
+    ("kopia@example.com", ["kopia@example.com"]),
+    (SENDER.upper(), []),
+])
+def test_copy_is_sent_only_when_configured(configured, expected):
+    settings = configparser.ConfigParser()
+    settings["mail"] = {} if configured is None else {"forensic_cc": configured}
+    assert forensic_handler.copy_addresses(settings, SENDER) == expected
+
+
 def _handle(config, side_effect=None):
     with patch("forensic_handler.handle_forensic_query", side_effect=side_effect), \
          patch("smtp_client.send_email") as send:
