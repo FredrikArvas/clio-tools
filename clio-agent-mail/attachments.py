@@ -146,7 +146,8 @@ def _read_pdf(path: Path, ocr: bool = False) -> tuple[str, Optional[str], list[i
             is_scanned = not text or (len(text) < _SCANNED_PAGE_CHARS and page.images)
             if is_scanned and ocr and len(interpreted) < OCR_MAX_PAGES:
                 found = _try_ocr_page(path, number)
-                if len(found) > len(text):
+                # Några enstaka tecken är skräp: sidan ska då redovisas som oläst
+                if len(found) >= max(_SCANNED_PAGE_CHARS, len(text)):
                     text, is_scanned = found, False
                     interpreted.append(number)
             if is_scanned:

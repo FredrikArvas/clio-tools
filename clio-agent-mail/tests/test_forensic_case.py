@@ -177,13 +177,20 @@ def _scanned_pdf(tmp_path):
 
 def test_scanned_page_is_interpreted_and_marked(tmp_path):
     path = _scanned_pdf(tmp_path)
-    done = SimpleNamespace(stdout="OMEGA7 tolkad text".encode())
+    done = SimpleNamespace(stdout="OMEGA7 tolkad text, tillräckligt lång".encode())
     with patch("attachments.subprocess.run", return_value=done):
         result = attachments.extract(path, limit=None, ocr=True)
     assert result.ocr_pages == [1] and result.warning is None
     assert result.text.startswith("[Sida 1]\nOMEGA7")
     reading = forensic_handler.AttachmentReading(interpreted=["skannad.pdf: sida 1"])
     assert "Kontrollera tal" in forensic_handler._format_reply("f", "s", "", reading=reading)
+
+
+def test_page_with_only_stray_characters_is_reported_as_unread(tmp_path):
+    path = _scanned_pdf(tmp_path)
+    with patch("attachments.subprocess.run", return_value=SimpleNamespace(stdout=b"~i.")):
+        result = attachments.extract(path, limit=None, ocr=True)
+    assert result.ocr_pages == [] and "sida 1 av 1" in result.warning
 
 
 def test_failed_ocr_is_reported_as_unread(tmp_path):

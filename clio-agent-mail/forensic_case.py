@@ -99,7 +99,7 @@ def _transcript(name: str, text: str, ocr_pages: list[int]) -> str:
     note = f"> Tolkad {date.today().isoformat()}."
     if ocr_pages:
         pages = ", ".join(str(n) for n in ocr_pages)
-        note += (f" Sida {pages} är tolkad med tesseract:"
+        note += (f" Tolkat med tesseract (sida {pages}):"
                  " kontrollera tal, datum och namn mot originalet.")
     return f"# OCR: {name}\n\n{note}\n\n{text}\n"
 
