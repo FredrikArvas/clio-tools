@@ -123,3 +123,13 @@ def test_embed_query_returns_vector():
 
     assert len(vector) == 1024
     assert vector[0] == 0.5
+
+
+@pytest.mark.parametrize("exclude, excluded", [(True, ["confidential"]), (False, [])])
+def test_search_can_exclude_confidential(exclude, excluded):
+    from query import search_qdrant
+    with patch("query.get_qdrant_client") as client:
+        search_qdrant([0.0], exclude_confidential=exclude)
+    filt = client.return_value.query_points.call_args.kwargs["query_filter"]
+    assert [c.match.value for c in (filt.must_not if filt else [])] == excluded
+

@@ -113,3 +113,11 @@ def test_no_retry_when_sender_is_removed(database, config, monkeypatch):
         handlers.retry_unfinished_forensic_mails(config)
     query.assert_not_called()
     assert _status() == state.STATUS_FLAGGED
+
+
+@pytest.mark.parametrize("run", [forensic_handler._run_rag_query, forensic_handler._run_rag_sources])
+def test_search_excludes_case_material(run):
+    done = SimpleNamespace(returncode=0, stdout="svar", stderr="")
+    with patch("subprocess.run", return_value=done) as process:
+        run("Vad säger lagen?")
+    assert "--exclude-confidential" in process.call_args.args[0]

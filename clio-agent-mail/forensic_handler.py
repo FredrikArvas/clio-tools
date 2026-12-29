@@ -210,6 +210,7 @@ def _run_rag_query(question: str, attachment_text: str | None = None) -> str:
         python, str(RAG_DIR / "query.py"),
         "--q",          question,
         "--collection", FORENSIC_COLLECTION,
+        "--exclude-confidential",   # ärendematerial hålls utanför
         "--top",        str(TOP_K),
         "--no-source",  # källorna formateras separat
     ]
@@ -247,6 +248,7 @@ def _run_rag_sources(question: str) -> str:
         python, str(RAG_DIR / "query.py"),
         "--q",          question,
         "--collection", FORENSIC_COLLECTION,
+        "--exclude-confidential",   # ärendematerial hålls utanför
         "--top",        str(TOP_K),
     ]
 

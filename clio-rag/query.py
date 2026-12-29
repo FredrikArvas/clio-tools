@@ -86,14 +86,18 @@ def search_qdrant(
     top_k: int = 5,
     title_filter: str | None = None,
     collection: str = COLLECTION_NAME,
+    exclude_confidential: bool = False,
 ) -> list:
     client = get_qdrant_client()
 
-    filt = None
+    must, must_not = [], []
     if title_filter:
-        filt = Filter(must=[
-            FieldCondition(key="title", match=MatchValue(value=title_filter))
-        ])
+        must.append(FieldCondition(key="title", match=MatchValue(value=title_filter)))
+    if exclude_confidential:
+        must_not.append(
+            FieldCondition(key="sensitivity", match=MatchValue(value="confidential"))
+        )
+    filt = Filter(must=must, must_not=must_not) if must or must_not else None
 
     response = client.query_points(
         collection_name=collection,
@@ -222,6 +226,8 @@ def main() -> None:
     parser.add_argument("--no-source",       action="store_true", help="Visa inte källförteckning")
     parser.add_argument("--history",         help="JSON-sträng med konversationshistorik")
     parser.add_argument("--attachment-text", help="Extraherad text från bifogad fil")
+    parser.add_argument("--exclude-confidential", action="store_true",
+                        help="Sök inte i material märkt sensitivity=confidential")
     args = parser.parse_args()
 
     question = args.q.strip()
@@ -257,7 +263,8 @@ def main() -> None:
     print("Söker …")
 
     vector  = embed_query(question)
-    hits    = search_qdrant(vector, top_k=args.top, title_filter=args.book, collection=collection)
+    hits    = search_qdrant(vector, top_k=args.top, title_filter=args.book, collection=collection,
+                            exclude_confidential=args.exclude_confidential)
 
     if not hits:
         print(f"Inga träffar i {collection}. Är collection indexerad?")
