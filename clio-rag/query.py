@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 
 import anthropic
@@ -157,8 +158,12 @@ def format_context(hits: list, is_ncc: bool = False) -> str:
 
 
 REWRITE_PROMPT = """\
-Du får en tidigare dialog och en följdfråga. Skriv om följdfrågan till en fristående sökfråga
-som går att förstå utan dialogen, på samma språk. Besvara den inte. Skriv bara sökfrågan.
+Du gör en följdfråga till en sökfråga mot en kunskapsbas med lagtexter, vägledningar och forskning.
+Du får den tidigare dialogen och följdfrågan. Skriv en fristående sökfråga om det fackliga ämne
+som följdfrågan gäller, på samma språk.
+- Skriv ut vad hänvisningar som "punkt 2", "den sista" eller "det" syftar på.
+- Utelämna uppgifter om det enskilda ärendet, som namn, datum, antal och tidsfrister.
+- Svara med enbart sökfrågan på en rad, utan inledning, rubrik eller citattecken.
 """
 REWRITE_HISTORY_MAX = 4000   # tecken per tidigare meddelande
 
@@ -167,6 +172,14 @@ def log_tokens(step: str, message) -> None:
     usage = message.usage
     print(f"TOKENS {step}: model={message.model} in={usage.input_tokens} "
           f"out={usage.output_tokens}", file=sys.stderr)
+
+
+def clean_search_query(text: str) -> str:
+    """Tar bort inledning, rubrik och citattecken som modellen ibland lägger till."""
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    if not lines:
+        return ""
+    return re.sub(r"^\**sökfråga:?\**", "", lines[-1], flags=re.IGNORECASE).strip(' "*”')
 
 
 def rewrite_question(question: str, history: list[dict], model: str) -> str:
@@ -182,7 +195,7 @@ def rewrite_question(question: str, history: list[dict], model: str) -> str:
                    "content": f"Dialog:\n{dialog}\n\nFöljdfråga: {question}"}],
     )
     log_tokens("sökfråga", message)
-    rewritten = message.content[0].text.strip()
+    rewritten = clean_search_query(message.content[0].text)
     if not rewritten:
         raise RuntimeError("Tom sökfråga efter omskrivning")
     return rewritten

@@ -158,3 +158,14 @@ def test_cut_answer_is_reported(stop_reason, is_warned):
         answer = query.ask_claude("fråga", "underlag", max_tokens=10)
     assert (query.TRUNCATED_WARNING in answer) is is_warned
     assert client.return_value.messages.create.call_args.kwargs["max_tokens"] == 10
+
+
+@pytest.mark.parametrize("raw", [
+    'Ledande frågor i barnförhör',
+    'Här är sökfrågan:\n\n"Ledande frågor i barnförhör"',
+    '**Sökfråga:**\n\nLedande frågor i barnförhör',
+    'Sökfråga: Ledande frågor i barnförhör',
+])
+def test_search_query_is_cleaned(raw):
+    import query
+    assert query.clean_search_query(raw) == "Ledande frågor i barnförhör"
