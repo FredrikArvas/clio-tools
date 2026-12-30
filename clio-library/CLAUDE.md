@@ -32,6 +32,7 @@ Odoo-modulen ligger separat: `C:\Users\fredr\git\clio-odoo-addons-passage\clio_l
 | `goodreads_fetch.py` | Playwright: hämta familjens Goodreads-hyllor → CSV (se nedan) |
 | `setup_credentials.py` | Engångsskript: spara Notion-token i .env |
 | `check_deps.py` | Kontrollera beroenden |
+| `tradedoubler_probe.py` | Prova om Bokus/Adlibris har produktflöden (kräver `TRADEDOUBLER_PRODUCTS_TOKEN` i `clio-tools/.env`) |
 
 ---
 
