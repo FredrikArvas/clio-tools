@@ -1,11 +1,12 @@
 [Unit]
-Description=Clio Versionwatch — dagligen 06:45
+Description=Clio Versionwatch — dagligen 07:30
 
 [Timer]
-# Efter vigil-digesten (06:30), före clio-agent-job (07:05–07:25).
-OnCalendar=*-*-* 06:45:00
+# Efter apt-daily-upgrade (06:00 + upp till 60 min), annars larmas säkerhetspaket
+# som automatuppdateringen installerar strax efteråt.
+OnCalendar=*-*-* 07:30:00
 RandomizedDelaySec=120
-# Har servern varit nere kl 06:45 körs den vid nästa uppstart.
+# Har servern varit nere kl 07:30 körs den vid nästa uppstart.
 Persistent=true
 
 [Install]

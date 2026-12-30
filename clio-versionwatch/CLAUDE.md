@@ -22,7 +22,7 @@ python vwatch.py --force --no-mail         # rapportera allt igen (ignorera stat
 python -m pytest tests -v                  # 94 tester, ingen server/nätverk behövs
 ```
 
-**Schemaläggning:** `clio-versionwatch.timer` dagligen 06:45 (efter vigil-digest 06:30, före agent-job 07:05).
+**Schemaläggning:** `clio-versionwatch.timer` dagligen 07:30 (efter apt-daily-upgrade, som går 06:00–07:00).
 Unit-filer i `deploy/` — installeras med sudo (Fredrik):
 `sudo cp deploy/clio-versionwatch.{service,timer} /etc/systemd/system/ && sudo systemctl daemon-reload && sudo systemctl enable --now clio-versionwatch.timer`
 Logg: `~/logs/clio-versionwatch.log`. State: `~/logs/versionwatch_state.json`.

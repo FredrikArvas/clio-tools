@@ -66,7 +66,7 @@ Mailet "Versionsbevakning <datum>: N nytt" visar samma sak med brådska från Cl
 - [ ] Rapportera till Fredrik: vad som uppgraderats, vad som hoppats över och varför, och allt som ska rensas.
 
 ## 6. Öppna punkter (kräver Fredrik)
-- [ ] **Timer för bevakningen** (sudo): `sudo cp deploy/clio-versionwatch.{service,timer} /etc/systemd/system/ && sudo systemctl daemon-reload && sudo systemctl enable --now clio-versionwatch.timer` (dagligen 06:45). Utan timer kommer inget mail.
+- [x] **Timer för bevakningen**: installerad, dagligen 07:30 (efter apt-daily-upgrade).
 - [ ] NCC: kodord `vwatch` + rad i Projektmasterlistan, `CLIO.md`.
 - [ ] Valfritt: `VWATCH_PING_URL` i `~/19.0/clio-tools/.env`.
 - [ ] **Push** av serverns lokala commits i `clio-tools` (probes för SQL Server/Rocket.Chat, `os_checks.py`) — annars divergerar servern från origin.
