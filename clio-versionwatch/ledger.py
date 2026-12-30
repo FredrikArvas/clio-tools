@@ -34,6 +34,7 @@ ACTIONS = {
     "os_reboot": "Starta om servern och lås upp hemligheterna efteråt.",
     "os_driver": "Drivrutinsbyte enligt GORALISTA.md, avsnitt 4.",
     "os_sealed": "Kör clio-unseal.ps1 från din dator.",
+    "claude_auth": "Kör claude auth login på servern, eller byt CLAUDE_CODE_OAUTH_TOKEN i .env.",
     "winget": "Uppdatera med winget upgrade på datorn.",
     "winget_stale": "Kontrollera uppgiften Clio winget-rapport på datorn.",
     "dependabot_alert": "Uppgradera paketet till den fixade versionen.",
@@ -47,6 +48,7 @@ ACTIONS = {
 
 CATEGORIES = {
     "dependabot_alert": "säkerhet", "os_apt": "säkerhet", "os_sealed": "säkerhet",
+    "claude_auth": "drift",
     "update": "uppgradering", "stale": "uppgradering", "eol": "uppgradering", "os_eol": "uppgradering",
     "os_driver": "uppgradering", "os_reboot": "uppgradering",
     "winget": "uppgradering", "winget_stale": "drift",
@@ -61,6 +63,7 @@ _OS_ROWS = {  # kind -> (början på översiktsraden, text som visar att kontrol
     "os_reboot": ("Ubuntu kärna", "omstart"),
     "os_driver": ("NVIDIA-drivrutin", "senaste som stödjer"),
     "os_sealed": ("Hemligheter", ""),
+    "claude_auth": ("Claude-inloggning", "fungerar"),
 }
 
 

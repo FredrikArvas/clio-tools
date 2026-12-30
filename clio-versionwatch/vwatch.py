@@ -42,6 +42,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import assess as assess_mod  # noqa: E402
 import checker  # noqa: E402
+import claude_checks  # noqa: E402
 import dependabot  # noqa: E402
 import extras  # noqa: E402
 import ledger as ledger_mod  # noqa: E402
@@ -129,6 +130,7 @@ def collect(registry: dict, today: date, only: str | None = None,
             sysmap_check: Callable = sysmap.check_all,
             os_check: Callable = os_checks.check_os,
             winget_check: Callable = winget_checks.check,
+            claude_check: Callable = claude_checks.check,
             state: dict | None = None, force: bool = False,
             now: datetime | None = None, pip_checked: set | None = None) -> tuple[list[Finding], list[str]]:
     findings: list[Finding] = []
@@ -170,6 +172,9 @@ def collect(registry: dict, today: date, only: str | None = None,
         if summary:
             overview.append(f"  {'Dependabot (GitHub)':<26}{'':<16}{summary}")
         found, rows = os_check(registry.get("os"), today)
+        findings.extend(found)
+        overview.extend(rows)
+        found, rows = claude_check(today)
         findings.extend(found)
         overview.extend(rows)
         found, rows = winget_check(today)

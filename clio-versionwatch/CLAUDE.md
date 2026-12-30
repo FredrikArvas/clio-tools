@@ -19,8 +19,10 @@ python vwatch.py --dry-run --assess        # med Claude-bedömning
 python vwatch.py --only Qdrant --dry-run   # en tjänst
 python vwatch.py                           # skarpt (det timern kör)
 python vwatch.py --force --no-mail         # rapportera allt igen (ignorera state), inget mail
-python -m pytest tests -v                  # 94 tester, ingen server/nätverk behövs
+python -m pytest tests -v                  # 137 tester, ingen server/nätverk behövs
 ```
+
+**Claude-inloggningen** testas varje körning (`claude_checks.py`, Haiku). Nekas den blir det ett 🔴-fynd `claude_auth`; finns `CLAUDE_CODE_OAUTH_TOKEN` i `.env` provas både den och `claude auth login`.
 
 **Schemaläggning:** `clio-versionwatch.timer` dagligen 07:30 (efter apt-daily-upgrade, som går 06:00–07:00).
 Unit-filer i `deploy/` — installeras med sudo (Fredrik):

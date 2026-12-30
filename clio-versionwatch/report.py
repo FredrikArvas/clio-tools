@@ -11,6 +11,7 @@ from versions import Finding
 
 SECTIONS = (
     ("os_sealed", "Servern är förseglad — hemligheter saknas"),
+    ("claude_auth", "Claude — inloggningen nekas"),
     ("dependabot_alert", "Dependabot — säkerhetsalerts"),
     ("drift", "Servern — avvikelser (systemkartan)"),
     ("dependabot_pr", "Dependabot — öppna uppgraderingsförslag (PR)"),
@@ -41,7 +42,7 @@ def severity(finding: Finding, assessments: dict[str, Assessment]) -> str:
     if found and found.urgency in SEVERITY_MARK:
         return found.urgency
     kind = finding.kind
-    if kind == "os_sealed":
+    if kind in ("os_sealed", "claude_auth"):
         return "hög"
     if kind == "dependabot_alert":
         return "hög" if finding.rank <= 1 else "medel" if finding.rank == 2 else "låg"
@@ -88,7 +89,7 @@ def _render_finding(finding: Finding, assessments: dict[str, Assessment]) -> lis
         lines.append(f"  Brådska: {found.urgency}. {found.summary}")
         if found.action:
             lines.append(f"  Åtgärd: {found.action}")
-    if finding.detail and finding.kind in ("pip", "stale", "dependabot_alert", "os_apt", "os_driver", "os_reboot", "os_sealed"):
+    if finding.detail and finding.kind in ("pip", "stale", "dependabot_alert", "os_apt", "os_driver", "os_reboot", "os_sealed", "claude_auth"):
         lines.extend(f"  {line}" for line in finding.detail.split("\n"))
     if finding.url:
         lines.append(f"  {finding.url}")
