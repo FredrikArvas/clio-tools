@@ -47,7 +47,33 @@ mer än det interna nätet och publicerar en port. Slutkod 0 = isolerad, 1 = lä
 Gränser: bara TCP, och bara det som körs när kontrollen körs. Namnuppslag rapporteras men räknas inte som läcka.
 I ett isolerat nät har servern ingen adress, så en testcontainer kan få `.1`.
 
+## Fylla test med data
+
+```bash
+python3 load_test_data.py --db DB [--db DB2]              # torrkörning
+python3 load_test_data.py --db DB --run [--replace]       # på servern
+```
+
+Kräver `ACCEPTANCE_KEEP_LOGINS` i `clio-tools/.env`. `ODOO_BACKUP_ROOT` anger var säkerhetskopian ligger.
+En databas tar några minuter. Kör med `nohup ... > load.log &` så att ett brutet SSH inte tappar utskriften.
+
+## ADR: data ur säkerhetskopian (2026-12-31)
+
+**Problem.** Test behöver riktig data utan att produktionen belastas eller att en halvfärdig kopia kan användas.
+
+**Valt.** Nattens dump och filestore återställs under `<db>_t0` med ägaren `clio_acc_hold`. Därefter
+`odoo neutralize`, hemliga systemparametrar och mailservrarnas lösenord tas bort, `sanitize.py` byter
+lösenord, och databasen får sitt riktiga namn sist. Kräver att `check_isolation.py` går igenom först.
+Återanvänder `clio-odoo-acceptans` med containernamnen utbytta, efter kontroll att de hör till testet.
+
+**Förkastat.** Läsa prods databaser direkt: onödig koppling till prod.
+
+**Påverkan.** Datan är upp till ett dygn gammal. Excluderade konton (`admin`, `svc*`, `clio-bot`,
+`ACCEPTANCE_KEEP_LOGINS`) har sina prod-lösenord.
+
+**Gränser.** Neo4j säkerhetskopieras inte, så släktträdet är tomt i test. Hemligheter i egna modellers
+tabeller rensas inte. Koden i test kan vara nyare än databasen, vilket `uppdatera` (steg 4) ska hantera.
+
 ## Kvar (se planen)
 
-Datakopiering (steg 3) och `uppdatera` / `godkänn` / `driftsätt` (steg 4). Neo4j i test har eget lösenord,
-så systemparametern i en kopierad databas måste sättas om i steg 3.
+`uppdatera` / `godkänn` / `driftsätt` (steg 4).
