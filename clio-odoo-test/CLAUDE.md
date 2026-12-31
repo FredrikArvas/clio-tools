@@ -36,8 +36,16 @@ står på båda näten och publicerar porten på Tailscale-adressen. Egna lösen
 
 ## Kontrollera isoleringen efter ändringar i nätet
 
-Inifrån `odoo19-test-odoo-1` ska anslutning till nätets `.1`, serverns adresser och internet misslyckas,
-medan `db:5432` nås.
+```bash
+python3 check_isolation.py   # på servern, ändrar inget
+```
+
+Provar från `odoo19-test-odoo-1` serverns alla adresser och lyssnande portar, övriga containrar (prod
+inräknad) och internet, samt att `db` och `neo4j-family` nås. Kontrollerar också att bara `proxy` ligger på
+mer än det interna nätet och publicerar en port. Slutkod 0 = isolerad, 1 = läcka, 2 = gick inte att kontrollera.
+
+Gränser: bara TCP, och bara det som körs när kontrollen körs. Namnuppslag rapporteras men räknas inte som läcka.
+I ett isolerat nät har servern ingen adress, så en testcontainer kan få `.1`.
 
 ## Kvar (se planen)
 
