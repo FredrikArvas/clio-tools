@@ -74,6 +74,36 @@ lösenord, och databasen får sitt riktiga namn sist. Kräver att `check_isolati
 **Gränser.** Neo4j säkerhetskopieras inte, så släktträdet är tomt i test. Hemligheter i egna modellers
 tabeller rensas inte. Koden i test kan vara nyare än databasen, vilket `uppdatera` (steg 4) ska hantera.
 
-## Kvar (se planen)
+## Flödet: uppdatera, godkänn, driftsätt
 
-`uppdatera` / `godkänn` / `driftsätt` (steg 4).
+```bash
+cd ~/19.0/clio-tools/clio-odoo-test
+~/19.0/clio-tools/.venv/bin/python release.py uppdatera --run   # hämtar kod till test, -u, neutraliserar
+# prova i test
+~/19.0/clio-tools/.venv/bin/python release.py godkann --run     # sparar vilka commits som provats
+~/19.0/clio-tools/.venv/bin/python deploy.py                    # torrkörning, läs den
+~/19.0/clio-tools/.venv/bin/python deploy.py --run              # skriver i produktionen
+```
+
+Utan `--run` ändras inget.
+
+Fel i loggen från `-u` stoppar flödet. Fel som fanns redan före uppgraderingen läggs som textbitar, en per
+rad, i `~/odoo19-test/known_errors.txt`. De skrivs ut som antal och gäller både test och prod.
+
+## ADR: driftsättning av exakta commits (2026-12-31)
+
+**Problem.** Produktionen ska bara få kod som har körts i test.
+
+**Valt.** Ändringar räknas mellan prods commit och testets. `driftsätt` kontrollerar allt först (rätt gren,
+inga lokala ändringar i prod, inga commits i prod som saknas i det godkända), dumpar berörda databaser till
+`predeploy/`, flyttar med fast-forward till godkänd commit, kör `-u` i alla databaser som har modulen,
+kontrollerar versionen och startar om Odoo sist. Databaser med modulen som inte provats i test pekas ut.
+
+**Förkastat.** `git pull` i prod (tar med det som tillkommit efter provet) och automatisk tillbakarullning
+(en halv återställning är svårare att reda ut än ett stopp).
+
+**Påverkan.** Vid fel stannar flödet utan omstart. Tidigare commits och dumpar ligger i `predeploy/`, och
+återställningen görs för hand. `predeploy/` gallras inte.
+
+**Gränser.** Mappar utan git i prod (`examensbyran_family_tree`) hanteras för hand. Nya moduler installeras
+inte. Ändringar i `Dockerfile` eller compose driftsätts inte. `deploy.py --run` är inte provad skarpt.
