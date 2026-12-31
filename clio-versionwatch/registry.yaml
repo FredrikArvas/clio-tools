@@ -121,7 +121,12 @@ github_exclude: []           # repon att hoppa över, t.ex. "FredrikArvas/keds"
 systemkarta:
   out: ~/logs/SYSTEMKARTA.md          # kan åsidosättas med VWATCH_MAP_OUT
   topology: topology.yaml
-  ignore: []                          # containrar som får köra utan bevakning, t.ex. [hth-db]
+  ignore:                             # containrar som får köra utan bevakning, t.ex. hth-db
+    # Teststacken (clio-odoo-test): samma images som prod, inget internet.
+    - odoo19-test-odoo-1
+    - odoo19-test-db-1
+    - odoo19-test-neo4j-family-1
+    - odoo19-test-proxy-1
 
 # Operativsystem, kärna och NVIDIA-drivrutin (os_checks.py). Inget att bevaka per tjänst — bara dessa trösklar.
 os:
