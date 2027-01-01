@@ -197,16 +197,24 @@ def neutralize(plan: dict) -> None:
 
 
 def sanitize_in_odoo(plan: dict, keep_logins: tuple, base_url: str) -> dict:
+    """Kör sanitize.py i odoo shell. Vid fel följer hela utskriften med."""
     code = SANITIZE_FILE.read_text(encoding="utf-8")
     code += f"\nrun_in_shell(env, {keep_logins!r}, {base_url!r})\n"
-    output = _run([
-        "docker", "exec", "-i", ODOO_CONTAINER, "odoo", "shell",
-        "--config", ODOO_CONFIG, "-d", plan["target"], "--no-http",
-    ], input_text=code, timeout=LONG_TIMEOUT)
-    for line in output.splitlines():
-        if line.startswith(RESULT_PREFIX):
-            return json.loads(line[len(RESULT_PREFIX):])
-    raise AcceptanceError("inget resultat från odoo shell")
+    command = ["docker", "exec", "-i", ODOO_CONTAINER, "odoo", "shell",
+               "--config", ODOO_CONFIG, "-d", plan["target"], "--no-http"]
+    try:
+        shell = subprocess.run(command, input=code, capture_output=True, text=True,
+                               encoding="utf-8", errors="replace", timeout=LONG_TIMEOUT)
+    except subprocess.TimeoutExpired as error:
+        raise AcceptanceError(f"timeout efter {LONG_TIMEOUT}s: odoo shell") from error
+    found = [line for line in shell.stdout.splitlines() if line.startswith(RESULT_PREFIX)]
+    if shell.returncode != 0 or not found:
+        output = "\n".join(part.strip() for part in (shell.stderr, shell.stdout) if part.strip())
+        raise AcceptanceError(f"odoo shell gav inget resultat (slutkod {shell.returncode}):\n{output}")
+    result = json.loads(found[0][len(RESULT_PREFIX):])
+    if result.get("traceback"):
+        logger.error("%s", result["traceback"])
+    return result
 
 
 def publish(plan: dict) -> None:

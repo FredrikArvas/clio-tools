@@ -8,6 +8,8 @@ Usage:
 Default: torrkörning (bara läsningar). --replace tillåter att en databas som redan
 finns i test raderas först. Produktionen läses inte, bara säkerhetskopian.
 
+Är säkerhetskopian äldre än koden i test uppgraderas den dolda kopian före städningen.
+
 Databasen återställs under ett tillfälligt namn som ägs av en särskild Postgres-roll,
 så Odoo ser den inte. Den får sitt riktiga namn först när den är neutraliserad,
 rensad på hemligheter och har nya lösenord. Vid fel blir den kvar dold.
@@ -27,6 +29,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "clio-odoo-acceptan
 
 import check_isolation as isolation  # noqa: E402
 import make_acceptance as acceptance  # noqa: E402
+import release  # noqa: E402
 
 BACKUP_ROOT = Path(os.environ.get("ODOO_BACKUP_ROOT", "/mnt/wde2/Dropbox/backup/elitedeskgpu"))
 SECRETS_FILE = Path(os.environ.get("ODOO_TEST_ROOT", str(Path.home() / "odoo19-test"))) / "stack" / "secrets.json"
@@ -49,6 +52,16 @@ DO $$ BEGIN
     UPDATE fetchmail_server SET password = NULL;
   END IF;
 END $$;
+"""
+
+# Körs med python3 i testets Odoo-container: versionen enligt koden, skriven som i databasen.
+CODE_VERSIONS_SCRIPT = """
+import json
+from odoo.tools import config
+config.parse_config(["--config", {config!r}])
+from odoo.modules.module import Manifest
+found = {{name: Manifest.for_addon(name, display_warning=False) for name in {names!r}}}
+print({prefix!r} + json.dumps({{name: manifest and manifest["version"] for name, manifest in found.items()}}))
 """
 
 logger = logging.getLogger("clio-odoo-test")
@@ -106,7 +119,8 @@ def restore_database(plan: dict) -> None:
 
 
 def copy_filestore(plan: dict) -> None:
-    target = f"{acceptance.FILESTORE_ROOT}/{plan['name']}"
+    # Under det dolda namnet, så att -u läser och skriver i samma mapp. Flyttas av publish_as.
+    target = f"{acceptance.FILESTORE_ROOT}/{plan['target']}"
     acceptance._run(["docker", "exec", TEST_ODOO, "rm", "-rf", "--", target])
     acceptance._run(["docker", "exec", TEST_ODOO, "mkdir", "-p", "--", target])
     with subprocess.Popen(["tar", "-C", str(plan["filestore"]), "-cf", "-", "."],
@@ -123,6 +137,41 @@ def clear_secrets(plan: dict) -> None:
     acceptance._psql(plan["user"], CLEAR_SECRETS_SQL, plan["target"])
 
 
+def code_versions(names: list) -> dict:
+    """{modul: version i testets kod}, None för en modul vars kod saknas."""
+    script = CODE_VERSIONS_SCRIPT.format(
+        config=acceptance.ODOO_CONFIG, names=names, prefix=acceptance.RESULT_PREFIX)
+    output = acceptance._run(["docker", "exec", "-i", TEST_ODOO, "python3", "-"], input_text=script)
+    for line in output.splitlines():
+        if line.startswith(acceptance.RESULT_PREFIX):
+            return json.loads(line[len(acceptance.RESULT_PREFIX):])
+    raise LoadError("kunde inte läsa modulversionerna ur testets kod")
+
+
+def outdated_modules(plan: dict) -> list:
+    """Installerade moduler vars version i databasen skiljer sig från kodens."""
+    rows = acceptance._psql(plan["user"], (
+        "SELECT name, latest_version FROM ir_module_module WHERE state = 'installed' ORDER BY name;"
+    ), plan["target"])
+    installed = dict(row.split("|", 1) for row in rows)
+    code = code_versions(list(installed))
+    missing = [name for name in installed if not code.get(name)]
+    if missing:
+        logger.warning("%s: installerade moduler utan kod i test: %s", plan["name"], ", ".join(missing))
+    return [name for name, version in installed.items() if code.get(name) and code[name] != version]
+
+
+def upgrade_outdated(plan: dict) -> None:
+    """Säkerhetskopian kan vara äldre än koden. -u kan slå på cron och skapa parametrar."""
+    modules = outdated_modules(plan)
+    if not modules:
+        return
+    logger.info("%s: -u %s", plan["name"], ",".join(modules))
+    release.upgrade(TEST_ODOO, plan["target"], modules)
+    acceptance.neutralize(plan)
+    clear_secrets(plan)
+
+
 def set_graph_password(plan: dict) -> None:
     """Testets Neo4j har eget lösenord. Sätts bara där modulen finns."""
     password = json.loads(SECRETS_FILE.read_text(encoding="utf-8"))["graph"]
@@ -137,6 +186,10 @@ def set_graph_password(plan: dict) -> None:
 
 def publish_as(plan: dict) -> None:
     """Ger den färdiga databasen sitt riktiga namn och gör den synlig för Odoo."""
+    published = f"{acceptance.FILESTORE_ROOT}/{plan['name']}"
+    hidden = f"{acceptance.FILESTORE_ROOT}/{plan['target']}"
+    acceptance._run(["docker", "exec", TEST_ODOO, "rm", "-rf", "--", published])
+    acceptance._run(["docker", "exec", TEST_ODOO, "mv", "--", hidden, published])
     acceptance._psql(plan["user"], f'ALTER DATABASE "{plan["target"]}" RENAME TO "{plan["name"]}";')
     acceptance.publish({**plan, "target": plan["name"]})
 
@@ -161,6 +214,7 @@ def load(plan: dict, keep_logins: tuple, base_url: str) -> dict:
         ("kopierar filestore", copy_filestore),
         ("neutraliserar", acceptance.neutralize),
         ("rensar hemligheter", clear_secrets),
+        ("uppgraderar det som är äldre än koden", upgrade_outdated),
     )
     for label, step in steps:
         logger.info("%s: %s", plan["name"], label)
@@ -226,7 +280,7 @@ def main(argv: list = None) -> int:
     args = _parse_arguments(argv)
     try:
         run(args)
-    except (LoadError, isolation.CheckError, OSError, KeyError, ValueError,
+    except (LoadError, release.ReleaseError, isolation.CheckError, OSError, KeyError, ValueError,
             subprocess.TimeoutExpired) as error:
         logger.error("%s", error)
         logger.error("En påbörjad databas ligger kvar dold. Kör då om med --run --replace.")

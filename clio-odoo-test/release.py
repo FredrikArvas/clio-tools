@@ -145,6 +145,9 @@ def upgrade(container: str, database: str, modules: list) -> None:
     if result.returncode != 0 or errors:
         for line in errors[:10]:
             logger.error("%s", line[:300])
+        # Orsaken står ofta på raderna efter "Traceback", som filtret inte tar med.
+        logger.error("Slutet av utskriften:\n%s",
+                     "\n".join((result.stdout + result.stderr).splitlines()[-60:]))
         raise ReleaseError(f"uppgraderingen av {database} misslyckades (slutkod {result.returncode})")
 
 

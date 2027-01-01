@@ -62,7 +62,10 @@ En databas tar några minuter. Kör med `nohup ... > load.log &` så att ett bru
 **Problem.** Test behöver riktig data utan att produktionen belastas eller att en halvfärdig kopia kan användas.
 
 **Valt.** Nattens dump och filestore återställs under `<db>_t0` med ägaren `clio_acc_hold`. Därefter
-`odoo neutralize`, hemliga systemparametrar och mailservrarnas lösenord tas bort, `sanitize.py` byter
+`odoo neutralize`, hemliga systemparametrar och mailservrarnas lösenord tas bort. Skiljer sig en
+installerad moduls version från koden i test körs `-u` på den, följt av neutralisering och rensning igen
+(2027-01-01: en databas uppgraderad i prod efter säkerhetskopian stoppade `odoo shell`). Filestore ligger
+under `<db>_t0` tills databasen publiceras. `sanitize.py` byter
 lösenord, och databasen får sitt riktiga namn sist. Kräver att `check_isolation.py` går igenom först.
 Återanvänder `clio-odoo-acceptans` med containernamnen utbytta, efter kontroll att de hör till testet.
 

@@ -9,6 +9,7 @@ Körs ENDAST mot en databas vars namn slutar på _acc.
 import json
 import re
 import secrets
+import traceback
 import uuid
 
 RESULT_PREFIX = "##CLIO##"
@@ -162,5 +163,6 @@ def run_in_shell(env, keep_logins: tuple, base_url: str) -> None:
         result = sanitize(env, keep_logins, base_url)
     except Exception as error:
         env.cr.rollback()
-        result = {"problems": [f"{type(error).__name__}: {str(error)[:200]}"]}
+        result = {"problems": [f"{type(error).__name__}: {str(error)[:200]}"],
+                  "traceback": traceback.format_exc()}
     print(RESULT_PREFIX + json.dumps(result))
