@@ -206,11 +206,12 @@ def test_drift_new_and_down_against_baseline(root):
     assert "drift:new:odoo19-odoo-1" not in keys                    # fanns redan i baslinjen (var nere)
 
 
-def test_ignore_list_suppresses_uncovered_and_down(root):
+def test_ignore_list_suppresses_new_uncovered_and_down(root):
     inv = sysmap.collect_inventory(root, fake_run)
     registry = {**REGISTRY, "systemkarta": {"ignore": ["mystery-1", "gone-1"]}}
     keys = {f.key for f in sysmap.find_drift(inv, registry, {"containers": {"gone-1": "up"}, "units": {}})}
     assert "drift:uncovered:mystery-1" not in keys and not any("gone-1" in k for k in keys)
+    assert "drift:new:mystery-1" not in keys
 
 
 def test_diagram_has_stacks_timers_edges_and_failed_class(root):

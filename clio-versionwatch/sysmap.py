@@ -207,7 +207,7 @@ def find_drift(inv: dict, registry: dict, previous: dict | None) -> list[Finding
 
     if previous is not None:
         for name, state in current["containers"].items():
-            if name not in previous.get("containers", {}) and state == "up":
+            if name not in previous.get("containers", {}) and state == "up" and name not in ignore:
                 findings.append(Finding("drift", name, f"drift:new:{name}",
                                         f"Ny container: {name} ({by_name[name]['image']})", remind_days=30, rank=2))
         for name, state in previous.get("containers", {}).items():
