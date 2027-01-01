@@ -41,6 +41,7 @@ ACTIONS = {
     "dependabot_pr": "Granska och slå ihop eller stäng PR:en.",
     "git_behind": "git pull --ff-only på servern, när lokala ändringar är utredda.",
     "drift": "Felsök enheten eller containern.",
+    "baslinje": "Rätta avvikelsen på servern, eller ändra BASLINJE_ELITEDESK.md om det är så det ska vara.",
     "stale": "Bygg om med senaste basimagen.",
     "eol": "Planera uppgradering före supportslut.",
     "probe_error": "Kontrollen fungerar inte: felsök den.",
@@ -54,7 +55,7 @@ CATEGORIES = {
     "winget": "uppgradering", "winget_stale": "drift",
     "major": "bevakning", "next_branch": "bevakning",
     "dependabot_pr": "beroenden", "pip": "beroenden",
-    "drift": "drift", "git_behind": "drift", "probe_error": "drift",
+    "drift": "drift", "baslinje": "drift", "git_behind": "drift", "probe_error": "drift",
 }
 
 _OS_ROWS = {  # kind -> (början på översiktsraden, text som visar att kontrollen lyckades)
@@ -98,7 +99,7 @@ def item_id(finding: Finding) -> str:
         return ":".join(key.split(":")[:3])
     if kind == "major":                               # major:uppström:version
         return key.rsplit(":", 1)[0]
-    if kind == "probe_error":
+    if kind in ("probe_error", "baslinje"):
         return key
     return f"{kind}:{finding.service}"
 
@@ -112,7 +113,7 @@ def scope_of(finding: Finding, pip_envs: set[str]) -> str:
         return kind
     if kind in ("winget", "winget_stale"):
         return f"winget:{service}"
-    if kind in ("drift", "major"):
+    if kind in ("drift", "major", "baslinje"):
         return kind
     if kind == "git_behind":
         return f"git:{service}"
@@ -136,6 +137,8 @@ def checked_scopes(registry: dict, findings: list[Finding], overview: list[str],
         scopes.add("major")
     if not inventory_errors:
         scopes.add("drift")
+    if not any(f.key.startswith("baslinje:fel:") for f in findings):
+        scopes.add("baslinje")
     scopes |= {f"winget:{host}" for host in winget_checks.fresh_hosts(overview)}
     for kind, (prefix, proof) in _OS_ROWS.items():
         if any(row.strip().startswith(prefix) and proof in row for row in overview):

@@ -41,6 +41,7 @@ import yaml
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import assess as assess_mod  # noqa: E402
+import baseline  # noqa: E402
 import checker  # noqa: E402
 import claude_checks  # noqa: E402
 import dependabot  # noqa: E402
@@ -131,6 +132,7 @@ def collect(registry: dict, today: date, only: str | None = None,
             os_check: Callable = os_checks.check_os,
             winget_check: Callable = winget_checks.check,
             claude_check: Callable = claude_checks.check,
+            baseline_check: Callable = baseline.check_all,
             state: dict | None = None, force: bool = False,
             now: datetime | None = None, pip_checked: set | None = None) -> tuple[list[Finding], list[str]]:
     findings: list[Finding] = []
@@ -184,6 +186,10 @@ def collect(registry: dict, today: date, only: str | None = None,
         findings.extend(found)
         if summary:
             overview.append(f"  {'Systemkarta':<26}{'':<16}{summary}")
+        found, summary = baseline_check(registry, today)
+        findings.extend(found)
+        if summary:
+            overview.append(f"  {'Baslinje':<26}{'':<16}{summary}")
     return merge_duplicate_majors(findings), overview
 
 

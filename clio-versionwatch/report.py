@@ -12,6 +12,7 @@ from versions import Finding
 SECTIONS = (
     ("os_sealed", "Servern är förseglad — hemligheter saknas"),
     ("claude_auth", "Claude — inloggningen nekas"),
+    ("baslinje", "Servern — avvikelser från baslinjen"),
     ("dependabot_alert", "Dependabot — säkerhetsalerts"),
     ("drift", "Servern — avvikelser (systemkartan)"),
     ("dependabot_pr", "Dependabot — öppna uppgraderingsförslag (PR)"),
@@ -44,6 +45,8 @@ def severity(finding: Finding, assessments: dict[str, Assessment]) -> str:
     kind = finding.kind
     if kind in ("os_sealed", "claude_auth"):
         return "hög"
+    if kind == "baslinje":
+        return "hög" if finding.rank == 0 else "medel"
     if kind == "dependabot_alert":
         return "hög" if finding.rank <= 1 else "medel" if finding.rank == 2 else "låg"
     if kind == "os_apt":
@@ -76,8 +79,10 @@ def subject(today: date, findings: list[Finding], assessments: dict[str, Assessm
     top = min(levels, key=lambda u: URGENCY_ORDER[u]) if levels else ""
     mark = f"{SEVERITY_MARK[top]} {SEVERITY_LABEL[top]} · " if top else ""
     suffix = ""
+    if any(f.kind == "baslinje" and f.rank == 0 for f in findings):
+        suffix = ", LARM från baslinjen"
     if any(f.kind == "dependabot_alert" and f.rank == 0 for f in findings):
-        suffix = ", KRITISK säkerhetsalert"
+        suffix += ", KRITISK säkerhetsalert"
     pending = "" if open_levels is None else f", {len(open_levels)} öppna"
     return f"{mark}Versionsbevakning {today.isoformat()}: {len(findings)} nytt{pending}{suffix}"
 

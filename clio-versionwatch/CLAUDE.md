@@ -85,6 +85,20 @@ medvetet saknar bevakning läggs i `systemkarta.ignore:`; en container vars vers
 på tjänsten i registret så att den räknas som bevakad. `VWATCH_REPO_ROOT` pekar ut repot för modullistan (default: föräldern
 till modulen).
 
+## Baslinjen (`baseline.py`, sektionen `baslinje:` i registry.yaml)
+
+Jämför servern med `BASLINJE_ELITEDESK.md` i Dropbox (det som SKA finnas) och lägger avvikelserna i dagsmailet och
+göralistan (kind `baslinje`).
+
+- 🔴, ämnet får "LARM från baslinjen", upprepas dagligen: `prod` saknas eller är nere, backup (databaser,
+  konfiguration, Neo4j) saknas eller är äldre än 26 h, nattkörningen slutade med fel.
+- 🟡: något som körs men inte står i filen, disk över gränsen, failed enhet utanför `clio-*`.
+- `test`, `avveckla` och `?` larmar inte för att de saknas eller är nere.
+
+Läses tabellerna `Containrar`, `Tjänster`, `Cron`, `Odoo-databaser` och `Qdrant-samlingar` (kolumnerna `Namn` och
+`Klass`, `*` matchar flera). Döps en rubrik om blir det ett larm. Gränsvärdena står i registry.yaml, inte i
+tabellen `Krav`. Går något inte att läsa stängs inga baslinjepunkter på göralistan.
+
 ## Windows-datorer (`winget_checks.py`, `winget_receive.py`, `client/`)
 
 Varje dator skickar dagligen utskriften från `winget upgrade`; fynden hamnar på samma göralista. Inget
