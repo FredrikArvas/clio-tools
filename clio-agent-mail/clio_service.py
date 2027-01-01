@@ -41,6 +41,7 @@ sys.path.insert(0, str(ROOT_DIR))
 from imap_client import MailItem
 import commands as cmd_module
 import llm
+import testdb_sizes
 
 logger = logging.getLogger(__name__)
 
@@ -712,6 +713,10 @@ def _route_health_docker(_data: dict) -> dict:
         return {"ok": False, "error": str(e)}
 
 
+def _route_testdb_sizes(_data: dict) -> dict:
+    return testdb_sizes.list_test_databases()
+
+
 # ── Clio Recruit ─────────────────────────────────────────────────────────────
 
 def _route_recruit_run(data: dict) -> dict:
@@ -744,6 +749,7 @@ _ROUTES: dict[tuple[str, str], callable] = {
     ("POST", "/rag/query"):            _route_rag_query,
     ("POST", "/library/search"):       _route_library_search,
     ("GET",  "/health"):               _route_health,
+    ("GET",  "/testdb/sizes"):         _route_testdb_sizes,
     ("GET",  "/health/server"):        _route_server_health,
     ("POST", "/health/server"):        _route_server_health,
     ("GET",  "/health/docker"):        _route_health_docker,
