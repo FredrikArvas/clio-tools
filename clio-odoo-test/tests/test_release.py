@@ -148,11 +148,43 @@ def test_failed_upgrade_does_not_restart(monkeypatch, tmp_path):
 
 
 def test_approve_refuses_code_that_changed_after_update(monkeypatch, tmp_path, repo):
-    record = {"time": "nu", "ok": True, "heads": {"kund": release.head(repo["test"])}}
+    record = {"id": "aaa", "time": "nu", "ok": True, "heads": {"kund": release.head(repo["test"])}}
     monkeypatch.setattr(release, "UPDATE_FILE", tmp_path / "last.json")
     monkeypatch.setattr(release, "APPROVED_FILE", tmp_path / "approved.json")
     release.UPDATE_FILE.write_text(json.dumps(record), encoding="utf-8")
     _commit(repo["test"], "modul/y.py", "y = 1")
     with pytest.raises(release.ReleaseError):
+        release.approve([repo], True, "aaa")
+    assert not release.APPROVED_FILE.exists()
+
+
+def _updated(monkeypatch, tmp_path, repo, number):
+    """Lägger upp en lyckad uppdatering med testets nuvarande kod."""
+    monkeypatch.setattr(release, "UPDATE_FILE", tmp_path / "last.json")
+    monkeypatch.setattr(release, "APPROVED_FILE", tmp_path / "approved.json")
+    monkeypatch.setattr(release, "HISTORY_FILE", tmp_path / "history.jsonl")
+    record = {"id": number, "time": "nu", "ok": True, "heads": {"kund": release.head(repo["test"])}}
+    release.remember(record)
+    release.UPDATE_FILE.write_text(json.dumps(record), encoding="utf-8")
+
+
+def test_approve_with_the_right_number(monkeypatch, tmp_path, repo):
+    _updated(monkeypatch, tmp_path, repo, "aaa")
+    release.approve([repo], True, "aaa")
+    assert json.loads(release.APPROVED_FILE.read_text(encoding="utf-8"))["id"] == "aaa"
+
+
+def test_approve_lists_what_a_later_update_added(monkeypatch, tmp_path, repo):
+    _updated(monkeypatch, tmp_path, repo, "aaa")
+    _commit(repo["test"], "modul/annans.py", "y = 1")
+    _updated(monkeypatch, tmp_path, repo, "bbb")
+    with pytest.raises(release.ReleaseError, match="modul/annans.py"):
+        release.approve([repo], True, "aaa")
+    assert not release.APPROVED_FILE.exists()
+
+
+def test_approve_requires_a_number(monkeypatch, tmp_path, repo):
+    _updated(monkeypatch, tmp_path, repo, "aaa")
+    with pytest.raises(release.ReleaseError, match="--nummer"):
         release.approve([repo], True)
     assert not release.APPROVED_FILE.exists()

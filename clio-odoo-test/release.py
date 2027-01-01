@@ -5,13 +5,17 @@ Körs på servern. Skriver aldrig i produktionen.
 
 Usage:
     python release.py uppdatera [--run]
-    python release.py godkann [--run]
+    python release.py godkann [--nummer NUMMER] [--run]
 
 Default: torrkörning. Ändringar räknas mot den commit som prod står på, så samma moduler
 uppgraderas här som sedan vid driftsättning.
+
+Varje uppdatering får ett nummer. godkann --run kräver det, så att en uppdatering som någon
+annan har kört efter provningen inte godkänns obemärkt.
 """
 
 import argparse
+import hashlib
 import json
 import logging
 import re
@@ -30,6 +34,8 @@ TEST_DB = f"{isolation.PROJECT}-db-1"
 ODOO_CONFIG = "/etc/odoo/odoo.conf"
 UPDATE_FILE = stack.TEST_ROOT / "last_update.json"
 APPROVED_FILE = stack.TEST_ROOT / "approved.json"
+# En rad per uppdatering: nummer och commits. Visar vad som tillkommit sedan ett visst nummer.
+HISTORY_FILE = stack.TEST_ROOT / "update_history.jsonl"
 # Fel som fanns redan före uppgraderingen. En textbit per rad. De skrivs ut men stoppar inte.
 KNOWN_ERRORS_FILE = stack.TEST_ROOT / "known_errors.txt"
 NAME_PATTERN = re.compile(r"^[A-Za-z0-9_-]+$")
@@ -159,6 +165,39 @@ def _upgrade_test(modules: list) -> dict:
     return upgraded
 
 
+def update_number(time: str, heads: dict) -> str:
+    return hashlib.sha256(json.dumps([time, heads], sort_keys=True).encode()).hexdigest()[:8]
+
+
+def remember(record: dict) -> None:
+    with HISTORY_FILE.open("a", encoding="utf-8") as history:
+        history.write(json.dumps({"id": record["id"], "heads": record["heads"]}) + "\n")
+
+
+def heads_of(number: str) -> dict:
+    """Commits för ett tidigare nummer, eller tomt om numret är okänt."""
+    if not HISTORY_FILE.exists():
+        return {}
+    for line in HISTORY_FILE.read_text(encoding="utf-8").splitlines():
+        entry = json.loads(line)
+        if entry["id"] == number:
+            return entry["heads"]
+    return {}
+
+
+def commits_between(repos: list, old: dict, new: dict) -> list:
+    """Rader per repo som skiljer: namnet och commitarna från old till new."""
+    lines = []
+    for repo in repos:
+        before, after = old.get(repo["name"]), new.get(repo["name"])
+        if not before or not after or before == after:
+            continue
+        log = stack._git("-C", str(repo["test"]), "log", "--oneline", f"{before}..{after}")
+        lines.append(f"{repo['name']}: {before[:7]} -> {after[:7]}")
+        lines.extend(f"    {row}" for row in log.splitlines())
+    return lines
+
+
 def update(repos: list, is_run: bool) -> None:
     if is_run:
         for repo in repos:
@@ -180,27 +219,49 @@ def update(repos: list, is_run: bool) -> None:
     if not is_run:
         print("TORRKÖRNING — visar testets nuvarande kod. --run hämtar ny kod och uppgraderar.")
         return
-    record = {"time": datetime.now().isoformat(timespec="seconds"), "heads": heads, "ok": False}
+    time = datetime.now().isoformat(timespec="seconds")
+    record = {"id": update_number(time, heads), "time": time, "heads": heads, "ok": False}
+    remember(record)
     UPDATE_FILE.write_text(json.dumps(record), encoding="utf-8")
     record["upgraded"] = _upgrade_test(sorted(modules))
     run_command(["docker", "restart", TEST_ODOO])
     UPDATE_FILE.write_text(json.dumps({**record, "ok": True}, indent=1), encoding="utf-8")
-    print(f"\nKlart. Uppgraderat: {record['upgraded'] or 'inget'}. Prova i test, kör sedan godkann --run.")
+    print(f"\nKlart. Uppgraderat: {record['upgraded'] or 'inget'}. Prova i test, kör sedan:")
+    print(f"  python release.py godkann --nummer {record['id']} --run")
 
 
-def approve(repos: list, is_run: bool) -> None:
+def check_number(repos: list, record: dict, number: str) -> None:
+    """Stoppar om numret inte är den senaste uppdateringens."""
+    if number == record["id"]:
+        return
+    if not number:
+        raise ReleaseError("ange numret för uppdateringen du provade: --nummer NUMMER")
+    added = commits_between(repos, heads_of(number), record["heads"])
+    detail = "\n".join(["Tillkommit sedan dess:", *added]) if added else "Numret är okänt eller äldre."
+    raise ReleaseError(f"nummer {number} är inte den senaste uppdateringen ({record['id']}). "
+                       f"Prova igen i test innan du godkänner.\n{detail}")
+
+
+def approve(repos: list, is_run: bool, number: str = "") -> None:
     """Sparar commitarna som gick igenom uppdatera och fortfarande står i test."""
     if not UPDATE_FILE.exists():
         raise ReleaseError("kör uppdatera --run först")
     record = json.loads(UPDATE_FILE.read_text(encoding="utf-8"))
     if not record.get("ok"):
         raise ReleaseError("senaste uppdatera misslyckades, inget att godkänna")
+    if "id" not in record:
+        raise ReleaseError("uppdateringen saknar nummer, kör uppdatera --run igen")
+    if is_run or number:
+        check_number(repos, record, number)
     moved = [repo["name"] for repo in repos if head(repo["test"]) != record["heads"].get(repo["name"])]
     if moved:
         raise ReleaseError(f"koden i test har ändrats sedan uppdatera: {', '.join(moved)}")
-    print(f"Godkänner uppdateringen från {record['time']}: {record.get('upgraded') or 'inga moduler'}")
+    print(f"Uppdatering {record['id']} från {record['time']}: {record.get('upgraded') or 'inga moduler'}")
+    production = {repo["name"]: head(repo["prod"]) for repo in repos if repo["prod"] is not None}
+    for line in commits_between(repos, production, record["heads"]):
+        print(line)
     if not is_run:
-        print("TORRKÖRNING — lägg till --run.")
+        print(f"TORRKÖRNING — lägg till --nummer {record['id']} --run.")
         return
     APPROVED_FILE.write_text(json.dumps(
         {**record, "approved": datetime.now().isoformat(timespec="seconds")}, indent=1), encoding="utf-8")
@@ -212,10 +273,13 @@ def main(argv: list = None) -> int:
     parser = argparse.ArgumentParser(description="Uppdatera och godkänn i test")
     parser.add_argument("command", choices=("uppdatera", "godkann"))
     parser.add_argument("--run", action="store_true", help="Kör skarpt (default: torrkörning)")
+    parser.add_argument("--nummer", default="", help="godkann: numret från uppdatera")
     args = parser.parse_args(argv)
     try:
-        action = update if args.command == "uppdatera" else approve
-        action(load_repos(), args.run)
+        if args.command == "uppdatera":
+            update(load_repos(), args.run)
+        else:
+            approve(load_repos(), args.run, args.nummer)
     except (ReleaseError, stack.StackError, OSError, KeyError, ValueError,
             subprocess.TimeoutExpired) as error:
         logger.error("%s", error)

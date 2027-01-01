@@ -80,7 +80,7 @@ tabeller rensas inte. Koden i test kan vara nyare än databasen, vilket `uppdate
 cd ~/19.0/clio-tools/clio-odoo-test
 ~/19.0/clio-tools/.venv/bin/python release.py uppdatera --run   # hämtar kod till test, -u, neutraliserar
 # prova i test
-~/19.0/clio-tools/.venv/bin/python release.py godkann --run     # sparar vilka commits som provats
+~/19.0/clio-tools/.venv/bin/python release.py godkann --nummer NUMMER --run  # numret skrivs ut av uppdatera
 ~/19.0/clio-tools/.venv/bin/python deploy.py                    # torrkörning, läs den
 ~/19.0/clio-tools/.venv/bin/python deploy.py --run              # skriver i produktionen
 ```
@@ -106,4 +106,7 @@ kontrollerar versionen och startar om Odoo sist. Databaser med modulen som inte 
 återställningen görs för hand. `predeploy/` gallras inte.
 
 **Gränser.** Mappar utan git i prod (`examensbyran_family_tree`) hanteras för hand. Nya moduler installeras
-inte. Ändringar i `Dockerfile` eller compose driftsätts inte. `deploy.py --run` är inte provad skarpt.
+inte. Ändringar i `Dockerfile` eller compose driftsätts inte. `deploy.py --run` kördes skarpt första gången
+2027-01-01. `godkann --run` kräver numret från den `uppdatera` som provats.
+Har någon kört `uppdatera` efter det stoppar den och listar vad som tillkommit. Testmiljön delas ändå
+av alla sessioner, så det som provas kan skrivas över.
