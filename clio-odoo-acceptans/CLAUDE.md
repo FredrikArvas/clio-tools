@@ -1,7 +1,10 @@
 # clio-odoo-acceptans — CLAUDE.md
 
 Gör en acceptanstestkopia (`<db>_acc`) av en Odoo 19-databas i produktion.
-Körs på servern. Skill: `/odoo-acceptans`.
+Körs på servern.
+
+**Avvecklat 2027-01-01:** inga kopior görs längre i produktionens Postgres, och `/odoo-acceptans` är borttaget.
+Prova i testmiljön (`clio-odoo-test`). Koden finns kvar eftersom `load_test_data.py` återanvänder den.
 
 ## Körning (på servern)
 
