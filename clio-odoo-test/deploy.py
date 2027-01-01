@@ -70,7 +70,7 @@ def plan_moves(repos: list, approved: dict) -> list:
 
 
 def plan_upgrades(modules: list) -> dict:
-    """{databas: installerade moduler som ska uppgraderas}."""
+    """{databas: installerade, ändrade moduler}. I de databaserna körs -u base."""
     upgrades = {}
     for database in release.databases(PROD_DB):
         if COPY_PATTERN.search(database):
@@ -90,7 +90,7 @@ def show(moves: list, upgrades: dict, approved: dict, unmanaged: list) -> None:
         tested = set(approved.get("upgraded", {}).get(database, []))
         untested = sorted(set(modules) - tested)
         note = f"  (INTE provat i test: {', '.join(untested)})" if untested else ""
-        print(f"  -u i {database}: {', '.join(modules)}{note}")
+        print(f"  -u {release.UPGRADE_TARGET} i {database}, ändrade: {', '.join(modules)}{note}")
     if unmanaged:
         print(f"  Hanteras för hand (ingen git i prod): {', '.join(unmanaged)}")
 
@@ -173,8 +173,8 @@ def deploy(moves: list, upgrades: dict) -> None:
         os.umask(0o022)  # containern måste kunna läsa koden
         move_code(moves)
         for database, modules in upgrades.items():
-            logger.info("%s: -u %s", database, ",".join(modules))
-            release.upgrade(PROD_ODOO, database, modules)
+            logger.info("%s: -u %s (ändrade: %s)", database, release.UPGRADE_TARGET, ",".join(modules))
+            release.upgrade(PROD_ODOO, database)
         wrong = wrong_versions(moves, upgrades)
         if wrong:
             raise release.ReleaseError("fel version efter -u: " + "; ".join(wrong))

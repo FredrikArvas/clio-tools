@@ -76,6 +76,18 @@ def test_test_database_is_neutralized_even_when_upgrade_fails(monkeypatch):
     assert any("neutralize" in command for command in calls)
 
 
+def test_upgrade_runs_base_so_new_dependencies_follow(monkeypatch):
+    commands = []
+
+    def run(command, **kwargs):
+        commands.append(command)
+        return release.subprocess.CompletedProcess(command, 0, "", "")
+
+    monkeypatch.setattr(release.subprocess, "run", run)
+    release.upgrade("behallare", "kund")
+    assert commands[0][commands[0].index("-u") + 1] == "base"
+
+
 def _approved(sha):
     return {"heads": {"kund": sha}, "approved": "nu"}
 

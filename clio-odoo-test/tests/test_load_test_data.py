@@ -99,14 +99,14 @@ def _old_database(monkeypatch, code):
     monkeypatch.setattr(acceptance, "neutralize", lambda plan: calls.append("neutralize"))
     monkeypatch.setattr(loader, "clear_secrets", lambda plan: calls.append("clear"))
     monkeypatch.setattr(loader.release, "upgrade",
-                        lambda container, database, modules: calls.append((database, modules)))
+                        lambda container, database: calls.append(database))
     return calls
 
 
-def test_only_changed_modules_are_upgraded_then_cleaned_again(monkeypatch):
+def test_outdated_database_is_upgraded_then_cleaned_again(monkeypatch):
     calls = _old_database(monkeypatch, {"base": "19.0.1.3", "recept": "19.0.1.18.0", "borta": None})
     loader.upgrade_outdated(_plan())
-    assert calls == [("kund_t0", ["recept"]), "neutralize", "clear"]
+    assert calls == ["kund_t0", "neutralize", "clear"]
 
 
 def test_current_database_is_left_alone(monkeypatch):

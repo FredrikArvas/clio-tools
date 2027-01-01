@@ -63,7 +63,7 @@ En databas tar några minuter. Kör med `nohup ... > load.log &` så att ett bru
 
 **Valt.** Nattens dump och filestore återställs under `<db>_t0` med ägaren `clio_acc_hold`. Därefter
 `odoo neutralize`, hemliga systemparametrar och mailservrarnas lösenord tas bort. Skiljer sig en
-installerad moduls version från koden i test körs `-u` på den, följt av neutralisering och rensning igen
+installerad moduls version från koden i test körs `-u base`, följt av neutralisering och rensning igen
 (2027-01-01: en databas uppgraderad i prod efter säkerhetskopian stoppade `odoo shell`). Filestore ligger
 under `<db>_t0` tills databasen publiceras. `sanitize.py` byter
 lösenord, och databasen får sitt riktiga namn sist. Kräver att `check_isolation.py` går igenom först.
@@ -93,13 +93,28 @@ Utan `--run` ändras inget.
 Fel i loggen från `-u` stoppar flödet. Fel som fanns redan före uppgraderingen läggs som textbitar, en per
 rad, i `~/odoo19-test/known_errors.txt`. De skrivs ut som antal och gäller både test och prod.
 
+## ADR: -u base i stället för ändrade moduler (2027-01-01)
+
+**Problem.** `-u` på bara ändrade moduler lämnade databaser efter: ett nytt beroende installerades inte och
+nya modeller i andra moduler saknade tabell. `uppdatera` stannade två gånger samma dag.
+
+**Valt.** I varje databas med en ändrad modul körs `-u base`. Alla moduler beror på `base`, så alla
+installerade uppgraderas och nya beroenden installeras. Gäller `uppdatera`, `deploy.py` och
+`load_test_data.py`, så att test och produktion gör likadant.
+
+**Förkastat.** Rätta testdatabaserna för hand vid varje stopp.
+
+**Påverkan.** Längre körtid och längre avbrott. Fel i en orörd modul stoppar nu flödet. `deploy.py` kan
+installera ett nytt beroende i produktion. Databaser utan någon ändrad modul rörs fortfarande inte.
+Versionskontrollen efter `-u` gäller bara de ändrade modulerna.
+
 ## ADR: driftsättning av exakta commits (2026-12-31)
 
 **Problem.** Produktionen ska bara få kod som har körts i test.
 
 **Valt.** Ändringar räknas mellan prods commit och testets. `driftsätt` kontrollerar allt först (rätt gren,
 inga lokala ändringar i prod, inga commits i prod som saknas i det godkända), dumpar berörda databaser till
-`predeploy/`, flyttar med fast-forward till godkänd commit, kör `-u` i alla databaser som har modulen,
+`predeploy/`, flyttar med fast-forward till godkänd commit, kör `-u base` i alla databaser som har modulen,
 kontrollerar versionen och startar om Odoo sist. Databaser med modulen som inte provats i test pekas ut.
 
 **Förkastat.** `git pull` i prod (tar med det som tillkommit efter provet) och automatisk tillbakarullning
@@ -109,7 +124,7 @@ kontrollerar versionen och startar om Odoo sist. Databaser med modulen som inte 
 återställningen görs för hand. `predeploy/` gallras inte.
 
 **Gränser.** Mappar utan git i prod (`examensbyran_family_tree`) hanteras för hand. Nya moduler installeras
-inte. Ändringar i `Dockerfile` eller compose driftsätts inte. `deploy.py --run` kördes skarpt första gången
+bara som beroende till en installerad. Ändringar i `Dockerfile` eller compose driftsätts inte. `deploy.py --run` kördes skarpt första gången
 2027-01-01. `godkann --run` kräver numret från den `uppdatera` som provats.
 Har någon kört `uppdatera` efter det stoppar den och listar vad som tillkommit. Testmiljön delas ändå
 av alla sessioner, så det som provas kan skrivas över.

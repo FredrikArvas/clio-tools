@@ -166,8 +166,8 @@ def upgrade_outdated(plan: dict) -> None:
     modules = outdated_modules(plan)
     if not modules:
         return
-    logger.info("%s: -u %s", plan["name"], ",".join(modules))
-    release.upgrade(TEST_ODOO, plan["target"], modules)
+    logger.info("%s: -u %s (gamla: %s)", plan["name"], release.UPGRADE_TARGET, ",".join(modules))
+    release.upgrade(TEST_ODOO, plan["target"])
     acceptance.neutralize(plan)
     clear_secrets(plan)
 

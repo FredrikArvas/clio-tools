@@ -41,6 +41,8 @@ KNOWN_ERRORS_FILE = stack.TEST_ROOT / "known_errors.txt"
 NAME_PATTERN = re.compile(r"^[A-Za-z0-9_-]+$")
 ERROR_PATTERN = re.compile(r" (ERROR|CRITICAL) |^Traceback ")
 COMMAND_TIMEOUT = 300
+# Alla moduler beror på base: -u base uppgraderar alla installerade och installerar nya beroenden.
+UPGRADE_TARGET = "base"
 UPGRADE_TIMEOUT = 3600
 
 logger = logging.getLogger("clio-odoo-test")
@@ -133,11 +135,11 @@ def split_errors(output: str) -> tuple:
     return [line for line in errors if line not in old], old
 
 
-def upgrade(container: str, database: str, modules: list) -> None:
-    """odoo -u. Fel i loggen räknas som fel även när slutkoden är 0."""
+def upgrade(container: str, database: str) -> None:
+    """odoo -u base. Fel i loggen räknas som fel även när slutkoden är 0."""
     result = subprocess.run(
         ["docker", "exec", container, "odoo", "--config", ODOO_CONFIG, "-d", database,
-         "-u", ",".join(modules), "--stop-after-init", "--no-http"],
+         "-u", UPGRADE_TARGET, "--stop-after-init", "--no-http"],
         capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=UPGRADE_TIMEOUT)
     errors, old = split_errors(result.stdout + result.stderr)
     if old:
@@ -158,9 +160,9 @@ def _upgrade_test(modules: list) -> dict:
         present = installed_modules(TEST_DB, database, modules)
         if not present:
             continue
-        logger.info("%s: -u %s", database, ",".join(present))
+        logger.info("%s: -u %s (ändrade: %s)", database, UPGRADE_TARGET, ",".join(present))
         try:
-            upgrade(TEST_ODOO, database, present)
+            upgrade(TEST_ODOO, database)
         finally:
             run_command(["docker", "exec", TEST_ODOO, "odoo", "neutralize", "--config", ODOO_CONFIG,
                          "-d", database], timeout=UPGRADE_TIMEOUT)
