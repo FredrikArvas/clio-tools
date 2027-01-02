@@ -385,6 +385,8 @@ granskaren citerade samma avsnitt. Nu (`read_scope.py`):
   ("list index out of range"); nu tolereras de, och en trasig post hoppas över.
 
 ### S4 `delivery.py` och `notify.py`
+- Qdrant får även källornas fulltext (`type: fulltext`, bitar om ~1 500 tecken utan
+  litteraturlista, med `text` i payload). Fyll på i efterhand: `python3 clio-research/qdrant_indexer.py`.
 - Källförteckning och bilagor levereras i `<protokoll>_bilagor.md/.docx`; huvudrapporten slutar
   med en hänvisning dit. `final_full.md` i körkatalogen är hela rapporten (Qdrant indexerar den).
   Granskaren får utkastet utan `## Bilagor`.

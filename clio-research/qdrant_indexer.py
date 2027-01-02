@@ -14,6 +14,8 @@ logger = logging.getLogger(__name__)
 COLLECTION_NAME = "vigil_research"
 CHUNK_SIZE = 400
 CACHE_SIMILARITY_THRESHOLD = 0.78
+FULLTEXT_CHUNK_CHARS = 1500
+FULLTEXT_BATCH = 64
 
 
 def index_report(protocol: dict, sources: list[dict], report_path: Path, run_id: str) -> None:
@@ -73,6 +75,12 @@ def index_report(protocol: dict, sources: list[dict], report_path: Path, run_id:
             },
         })
 
+    if report_path:
+        try:
+            index_fulltexts(client, PointStruct, protocol, sources, report_path.parent, run_id)
+        except Exception as e:
+            logger.warning("[qdrant_indexer] Fulltextindexeringen misslyckades: %s", e)
+
     if not chunks:
         logger.warning("[qdrant_indexer] Inga chunks att indexera")
         return
@@ -99,6 +107,80 @@ def index_report(protocol: dict, sources: list[dict], report_path: Path, run_id:
 
     logger.info("[qdrant_indexer] Indexerade %d chunks (%d källobjekt + rapport) i %s",
                 indexed, len(sources), COLLECTION_NAME)
+
+
+def fulltext_points(protocol: dict, sources: list[dict], run_dir: Path, run_id: str) -> list[dict]:
+    """Källornas sparade texter i bitar, utan litteraturlistan. Id:t bygger på källa och
+    innehåll, så samma text i flera körningar blir en punkt."""
+    import passage_selector as ps
+
+    out = []
+    for src in sources:
+        text = ps.strip_references(ps.read_body(run_dir, src))
+        source_id = src.get("source_id") or src.get("doi") or src.get("title") or ""
+        for i, (start, end) in enumerate(ps.chunk_text(text, FULLTEXT_CHUNK_CHARS) if text else []):
+            chunk = text[start:end].strip()
+            if not chunk:
+                continue
+            out.append({
+                "id": str(uuid.uuid5(uuid.NAMESPACE_URL, f"fulltext:{source_id}:{chunk}")),
+                "text": chunk,
+                "payload": {
+                    "type": "fulltext",
+                    "source_id": src.get("source_id", ""),
+                    "title": src.get("title") or "",
+                    "year": src.get("year"),
+                    "doi": src.get("doi"),
+                    "url": src.get("url") or src.get("fulltext_url") or "",
+                    "protocol_id": protocol.get("protocol_id", ""),
+                    "run_id": run_id,
+                    "chunk_index": i,
+                    "text": chunk,
+                },
+            })
+    return out
+
+
+def index_fulltexts(client, PointStruct, protocol: dict, sources: list[dict], run_dir: Path, run_id: str,
+                    embed_fn=None) -> int:
+    """Lägg in de bitar som saknas. Returnerar antalet nya punkter."""
+    embed_fn = embed_fn or embed
+    items = list({p["id"]: p for p in fulltext_points(protocol, sources, Path(run_dir), run_id)}.values())
+    added = 0
+    for i in range(0, len(items), FULLTEXT_BATCH):
+        batch = items[i:i + FULLTEXT_BATCH]
+        have = {str(r.id) for r in client.retrieve(COLLECTION_NAME, ids=[p["id"] for p in batch],
+                                                   with_payload=False, with_vectors=False)}
+        new = [p for p in batch if p["id"] not in have]
+        if not new:
+            continue
+        vectors = embed_fn([p["text"] for p in new])
+        client.upsert(collection_name=COLLECTION_NAME, points=[
+            PointStruct(id=p["id"], vector=v, payload=p["payload"]) for p, v in zip(new, vectors)])
+        added += len(new)
+    logger.info("[qdrant_indexer] Fulltext: %d nya av %d bitar (%s)", added, len(items), run_id)
+    return added
+
+
+def backfill_fulltexts(runs_dir: Path) -> None:
+    """Fulltexterna från alla befintliga körkataloger. Kan köras om; det som finns hoppas över."""
+    import source_model as sm
+
+    client, PointStruct = _connect()
+    if client is None:
+        raise SystemExit("Qdrant ej tillgänglig")
+    total = 0
+    for run_dir in sorted(p for p in Path(runs_dir).iterdir() if (p / "01_sources.json").exists()):
+        protocol_id = run_dir.name.rsplit("_", 2)[0]
+        try:
+            n = index_fulltexts(client, PointStruct, {"protocol_id": protocol_id},
+                                sm.read_sources(run_dir), run_dir, run_dir.name)
+        except Exception as e:
+            print(f"{run_dir.name}: FEL {e}", flush=True)
+            continue
+        total += n
+        print(f"{run_dir.name}: {n} nya bitar", flush=True)
+    print(f"KLART: {total} nya bitar", flush=True)
 
 
 def load_cached_sources(question: str, top_k: int = 30) -> list[dict]:
@@ -191,3 +273,8 @@ def _ensure_collection(client, VectorParams, Distance) -> None:
         logger.info("[qdrant_indexer] Skapade collection: %s", COLLECTION_NAME)
 
 
+
+
+if __name__ == "__main__":
+    logging.basicConfig(level=logging.WARNING)
+    backfill_fulltexts(Path(os.environ.get("CLIO_RESEARCH_RUNS_DIR") or Path.home() / "clio-research-runs"))
