@@ -2,7 +2,8 @@
 delivery.py
 S4 i research-pipeline v2: leveransen efter godkänd granskning.
 
-    1. final.md  (kopia av det godkända utkastet)
+    1. final.md  (det godkända utkastet). Källförteckning och bilagor delas ut till
+       final_bilagor.md/.docx; hela utkastet sparas då som final_full.md
     2. final.docx via `node clio-docx/md2docx.js <in> <out> --profile <profil>`: $CLIO_DOCX_PROFILE,
        annars protokollets Profil, annars aiab; misslyckas profilen görs ett försök med aiab.
        Nivå snabb och `word: false` ger ingen Word.
@@ -44,6 +45,8 @@ DEFAULT_PROFILE = "aiab"
 DROPBOX_ROOT_DEFAULT = "/mnt/wde2/Dropbox"
 _CONTROL_RE = re.compile(r"Styrfält \(output\):?\s*```[^\n]*\n(.*?)```", re.DOTALL)
 _OUTPUTPATH_RE = re.compile(r"Rapport \(Markdown\):\s*(\S.*?\.md)\s*$", re.MULTILINE)
+_APPENDIX_SECTIONS = ("källförteckning", "bilagor")
+_FOOTER_RE = re.compile(r"\n---[ \t]*\n\s*©.*\Z", re.DOTALL)
 
 log = logging.getLogger(__name__)
 
@@ -116,6 +119,29 @@ def target_dir(save_to: Path, today: str) -> Path:
     return save_to if save_to.name.startswith("v2_") else save_to / f"v2_{today}"
 
 
+def split_report(markdown: str, appendix_name: str) -> tuple[str, str] | None:
+    """(huvudrapport, bilagefil). None när rapporten saknar källförteckning och bilagor.
+    Titel, metarad och sidfot står i båda; huvudrapporten hänvisar till bilagefilen."""
+    footer_match = _FOOTER_RE.search(markdown)
+    footer = footer_match.group(0).strip() if footer_match else ""
+    text = markdown[:footer_match.start()] if footer_match else markdown
+    head, *sections = re.split(r"(?m)^(?=## )", text)
+    main, appendix = [], []
+    for section in sections:
+        title = section.splitlines()[0][3:].strip().casefold()
+        (appendix if title in _APPENDIX_SECTIONS else main).append(section.rstrip())
+    if not appendix:
+        return None
+    note = ("## Källor och bilagor\n\nSiffrorna inom hakparentes hänvisar till källförteckningen. Den finns, "
+            f"tillsammans med eventuella bilagor, i filen {appendix_name}.")
+    appendix_head = re.sub(r"(?m)^(# .+?)\s*$", r"\1 – källor och bilagor", head.rstrip(), count=1)
+
+    def join(parts):
+        return "\n\n".join(p for p in parts if p) + "\n"
+
+    return join([head.rstrip(), *main, note, footer]), join([appendix_head, *appendix, footer])
+
+
 def deliver(run_dir: Path, protocol: dict, version: int, run_id: str, word_fn: Callable | None = None,
             index_fn: Callable | None = None, today: str | None = None) -> DeliveryResult:
     run_dir = Path(run_dir)
@@ -128,15 +154,29 @@ def deliver(run_dir: Path, protocol: dict, version: int, run_id: str, word_fn: C
 
     word_fn = word_fn or (lambda md, lvl, profile, created: rw.build_word(md, lvl, profile=profile, created=created))
     profile = docx_profile(protocol)
+    stem = protocol.get("protocol_id") or "rapport"
+    full_text = final.read_text(encoding="utf-8")
+    full, appendix = final, None
+    parts = split_report(full_text, f"{stem}_bilagor")
+    if parts:
+        full, appendix = run_dir / "final_full.md", run_dir / "final_bilagor.md"
+        full.write_text(full_text, encoding="utf-8")
+        final.write_text(parts[0], encoding="utf-8")
+        appendix.write_text(parts[1], encoding="utf-8")
+    appendix_docx = None
     if control_fields(run_dir).get("word") is False or (protocol.get("output") or {}).get("word") is False:
         log.info("[S4] word: false i protokollet – ingen Word")
     else:
         result.docx = _word(word_fn, final, level, profile, today, result)
+        if appendix and result.docx:
+            appendix_docx = _word(word_fn, appendix, level, result.profile, today, result)
+            result.profile = result.profile or profile
 
     save_to = resolve_save_to(run_dir, protocol)
     if save_to is not None:
         try:
-            _copy(run_dir, version, target_dir(save_to, today), protocol, result)
+            _copy(run_dir, version, target_dir(save_to, today), protocol, result,
+                  appendix=appendix, appendix_docx=appendix_docx)
         except OSError as exc:
             result.problems.append(f"kopiering till {save_to}: {exc}")
             log.warning("[S4] kopieringen misslyckades: %s", exc)
@@ -145,7 +185,7 @@ def deliver(run_dir: Path, protocol: dict, version: int, run_id: str, word_fn: C
         if index_fn is None:
             import qdrant_indexer
             index_fn = qdrant_indexer.index_report
-        index_fn(protocol, sm.read_sources(run_dir), final, run_id)
+        index_fn(protocol, sm.read_sources(run_dir), full, run_id)
         result.indexed = _qdrant_reachable() if index_fn.__module__ == "qdrant_indexer" else True
     except Exception as exc:                            # Qdrant saknas: logga och fortsätt
         result.problems.append(f"Qdrant: {exc}")
@@ -183,17 +223,19 @@ def _qdrant_reachable() -> bool:
         return False
 
 
-def _copy(run_dir: Path, version: int, target: Path, protocol: dict, result: DeliveryResult) -> None:
+def _copy(run_dir: Path, version: int, target: Path, protocol: dict, result: DeliveryResult,
+          appendix: Path | None, appendix_docx: Path | None) -> None:
     target.mkdir(parents=True, exist_ok=True)
     stem = protocol.get("protocol_id") or "rapport"
     files = [(run_dir / "final.md", f"{stem}.md"), (run_dir / "final.docx", f"{stem}.docx"),
+             (appendix, f"{stem}_bilagor.md"), (appendix_docx, f"{stem}_bilagor.docx"),
              (run_dir / f"03_review_v{version}.md", f"{stem}_granskning.md"),
              (run_dir / f"03_refcheck_v{version}.md", f"{stem}_referenskontroll.md"),
              (run_dir / "03_counter.md", f"{stem}_motbevisvarv.md"),
              (run_dir / "01_sources.md", f"{stem}_kallunderlag.md"),
              (run_dir / f"02_claims_v{version}.json", f"{stem}_pastaenden.json")]
     for src, name in files:
-        if src.exists():
+        if src and src.exists():
             shutil.copyfile(src, target / name)
             result.copied.append(name)
     result.copied_to = target

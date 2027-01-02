@@ -287,6 +287,12 @@ def filtered_section(filtered: list[dict]) -> str:
     return "\n".join(lines)
 
 
+def without_appendices(draft_md: str) -> str:
+    """Bilagorna (register, söklogg, oanvända källor) skrivs av koden och skickas redan
+    separat; utkastet till granskaren utelämnar dem för att spara tokens."""
+    return re.sub(r"(?ms)^## Bilagor[ \t]*$.*?(?=^## |^---[ \t]*$|\Z)", "", draft_md).strip()
+
+
 def build_prompt(protocol: dict, level: str, draft_md: str, claims: list, lint_should: list[str],
                  refcheck_md: str, filtered: list[dict], source_texts: str, round_no: int, max_rounds: int,
                  counter_md: str | None, prompts: dict,
@@ -298,7 +304,7 @@ def build_prompt(protocol: dict, level: str, draft_md: str, claims: list, lint_s
     parts = [
         task,
         "## Protokoll\n\n" + "\n".join(_view_lines(protocol)),
-        "## Utkastet\n\n<<<UTKAST\n" + draft_md.strip() + "\nUTKAST>>>",
+        "## Utkastet\n\n<<<UTKAST\n" + without_appendices(draft_md) + "\nUTKAST>>>",
         "## Påståenderegistret\n\n```json\n" + json.dumps(claims or [], ensure_ascii=False, indent=1) + "\n```",
         "## Rapportkontroll (deterministisk) – kvarvarande BÖR\n\n" + ("\n".join(f"- {s}" for s in lint_should) or "Inga."),
         "## Referenskontroll (S3a, deterministisk)\n\n" + (refcheck_md.strip() or "Inte körd."),

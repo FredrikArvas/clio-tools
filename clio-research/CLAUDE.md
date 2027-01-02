@@ -385,6 +385,9 @@ granskaren citerade samma avsnitt. Nu (`read_scope.py`):
   ("list index out of range"); nu tolereras de, och en trasig post hoppas över.
 
 ### S4 `delivery.py` och `notify.py`
+- Källförteckning och bilagor levereras i `<protokoll>_bilagor.md/.docx`; huvudrapporten slutar
+  med en hänvisning dit. `final_full.md` i körkatalogen är hela rapporten (Qdrant indexerar den).
+  Granskaren får utkastet utan `## Bilagor`.
 - `final.md`, `final.docx` via `node clio-docx/md2docx.js … --profile $CLIO_DOCX_PROFILE`
   (standard `aiab`; spår B:s `research` när den finns), kopia till `save_to/v2_<datum>/`
   (rapport, granskning, referenskontroll, motbevisvarv, källunderlag, register), Qdrant

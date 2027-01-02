@@ -340,7 +340,8 @@ def test_delivery_word_copy_and_qdrant(tw_run_dir, monkeypatch):
     proto = tw.protocol(niva="delbar", output={"save_to": str(target)})
     res = delivery.deliver(tw_run_dir, proto, 1, "run1", word_fn=word,
                            index_fn=lambda *a: indexed.append(a), today="2026-12-24")
-    assert words == [("final.md", "delbar", "research")]
+    assert words == [("final.md", "delbar", "research"), ("final_bilagor.md", "delbar", "research")]
+    assert (res.copied_to / "clio-research-021_bilagor.docx").exists()
     assert res.copied_to == target / "v2_2026-12-24"
     assert (res.copied_to / "clio-research-021.docx").exists()
     assert (res.copied_to / "clio-research-021_granskning.md").exists()
@@ -611,7 +612,7 @@ def test_delivery_control_fields_profile_and_fallback(tw_run_dir, monkeypatch):
         return out
     proto = tw.protocol(output={"profile": "research"})
     res = delivery.deliver(tw_run_dir, proto, 1, "r", word_fn=word, index_fn=lambda *a: None, today="2026-12-24")
-    assert tried == ["research", "aiab"] and res.profile == "aiab" and res.docx
+    assert tried == ["research", "aiab", "aiab"] and res.profile == "aiab" and res.docx
     assert res.copied_to == Path(str(out_dir).replace("\\", "/"))    # slutar på v2_ – ingen extra nivå
     assert (res.copied_to / "clio-research-021.md").exists()
 
