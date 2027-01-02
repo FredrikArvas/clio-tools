@@ -66,7 +66,8 @@ om mappen finns.
 
 Miljövariabler: `CLIO_DOCX_PROFILE` (standard `aiab`), `CLIO_RESEARCH_MAIL=0` (inga mail),
 `CLIO_RESEARCH_EMBED=0` (ingen Ollama, lexikalt urval), `CLIO_RESEARCH_ANALYST_TEXT_CHARS`,
-`CLIO_RESEARCH_REVIEW_TEXT_CHARS`, `CLIO_RESEARCH_RUNS_DIR`, `CLIO_MAIL_DIR`.
+`CLIO_RESEARCH_REVIEW_TEXT_CHARS`, `CLIO_RESEARCH_REVIEW_MODEL`, `CLIO_RESEARCH_RUNS_DIR`,
+`CLIO_MAIL_DIR`.
 
 ---
 
@@ -219,7 +220,27 @@ registret som `02_claims_vN.json`; utan `--manual-claims` kopieras föregående 
 och en rad i Metod säger att versionen är manuellt reviderad. Flödet kör steget `S2_manual`
 (rapportkontroll; MÅSTE → `needs_human`), S3a och ett extra granskningsvarv utanför varvtaket.
 PASS → S4 som vanligt, med `manual_draft` i `04_delivery.json`, run.log och statusmailet.
-REVISE (eller MÅSTE i S3a) → `needs_human` utan automatisk revision (`03_requirements_vN.json`).
+REVISE (eller MÅSTE i S3a) → `needs_human` utan automatisk revision (`03_requirements_vN.json`);
+`--resume --force` därefter ger ett revisionsvarv, se nedan.
+
+`--resume --force` efter `needs_human` (state.forced, 2027-01-02) fortsätter i det steg där
+körningen stannade och medger **ett** revisionsvarv efter S3 utöver varvtaket, även för ett
+manuellt reviderat utkast:
+- Stopp i `S3b_review`: **ett** nytt granskningsvarv av samma utkast (låsta krav, se S3b; inget
+  är ändrat, så bara granskningens egna MÅSTE kan stå kvar). PASS → S4. REVISE → en revision →
+  rapportkontroll → S3a → en kontrollgranskning. PASS → S4, annars `needs_human`.
+- Stopp i `S3a_refcheck`: referenskontrollen körs om; MÅSTE ger samma enda revisionsvarv.
+- Har körningen varv kvar (t.ex. stopp på ett misslyckat anrop) gäller de som vanligt; det
+  forcerade varvet räknas in i dem.
+- Stopp i `S2_manual` (rapportkontrollen av ett manuellt utkast): bara kontrollen körs om, ingen
+  revision. Rätta och importera igen med `--manual-draft`.
+- Stopp i `S2_analyse` (rapportkontrollens varv slut): ett revisionsförsök till enligt den sparade
+  kravlistan, som förut. Vill man bara kontrollera om mot nya regler: `--manual-draft` med det
+  senaste utkastet.
+- Rapportkontrollens revisionsvarv inom det forcerade varvet fungerar som vanligt (högst 2).
+- Nytt `--force` ger ett nytt varv; `--manual-draft` nollställer flaggan.
+- Revision av ett manuellt utkast utgår från utkastet (inget `02_response_v<k>.txt` finns), och
+  Metod anger att versionen är en automatisk revision av det manuella.
 
 Slutkod: 0 `ready_for_human`, 2 protokollfel (även ogiltigt `--manual-draft`), 3 `paused_limit`/`paused_auth`, 4 `needs_human`.
 
@@ -271,7 +292,21 @@ granskningsvarv). URL-svar cachas i `03_urlcache.json`. DOI som saknas i CrossRe
 DataCite (Zenodo, OSF, figshare); DOI-uppslagen görs två åt gången med paus/omförsök vid 429.
 
 ### S3b `reviewer.py` och `counter_round.py`
-- Granskaren: Opus 5.5, roll `reviewer` (bara WebFetch), ny session. Ser protokollet (med
+- **Låsta krav** (`review_lock.py`, 2027-01-02; loopen konvergerade inte: 004, 009, 011, 014, 015
+  fick nya MÅSTE varje varv). Från den andra granskningen får ett MÅSTE bara vara (a) ett MÅSTE
+  ur förra granskningen som inte åtgärdats (`"previous": "K<n>"`, och kraven ska dela P-id, [n]
+  eller ord) eller (b) text som är ny eller ändrad sedan det utkast den granskningen såg
+  (`"quote"`, ordagrant, minst 12 tecken, eller ur en ändrad registerrad). Allt annat blir BÖR
+  med märkningen `[nedgraderat från MÅSTE …]`; REVISE utan kvarvarande MÅSTE blir PASS. FAIL
+  påverkas inte och räknas inte som förra granskning. Granskaren får sina MÅSTE, ändrad och
+  borttagen text och ändrade registerrader. `03_review_v<k>.json` har `locked_to` och `degraded`,
+  run.log likaså. Omgranskning av samma utkast sparar den tidigare som `03_review_v<k>_fore<n>`.
+  Följd: ett allvarligt fel som upptäcks sent i oförändrad text stoppar inte leveransen, så läs
+  BÖR-listan. Ren borttagning av text kan bara bli MÅSTE via ett tidigare krav.
+- **MÅSTE** = sakfel, felcitat, påstående utan stöd i källan, negativ slutsats utan sökomfång.
+  Formuleringar, omfång, referensdetaljer och läsnivåer är BÖR. Urvalsfel är MÅSTE bara när
+  källan visar att en slutsats är fel (`include_sources` verkställs bara vid REVISE).
+- Granskaren: Opus 5.5 (byts med `CLIO_RESEARCH_REVIEW_MODEL`, t.ex. `claude-sonnet-4-6`), roll `reviewer` (bara WebFetch), ny session. Ser protokollet (med
   dess granskningskriterier), utkastet, registret, rapportkontrollens BÖR, referenskontrollen,
   bortfiltrerade källor och källtexterna för de citerade källorna (hela texten eller utdrag
   valda per påstående och citat). Prompter: `config/prompts_s3.yaml`.

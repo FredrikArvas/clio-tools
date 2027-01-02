@@ -80,6 +80,7 @@ def prepare_resume(state: rs.RunState, run_dir: Path, force: bool = False) -> bo
             return False
         state.history.append({"at": rs._now(), "status": "resumed", "step": state.current_step,
                               "note": "--force efter needs_human"})
+        state.forced = True
         log_line(run_dir, f"återupptas med --force från {state.current_step}")
         return True
     log_line(run_dir, f"återupptas efter avbrott i {state.current_step} (status {state.status})")
@@ -145,6 +146,7 @@ def import_manual_draft(state: rs.RunState, run_dir: Path, draft: Path, claims: 
             json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     state.draft_version = version
     state.manual_draft = version
+    state.forced = False
     state.revision_round = 0
     state.current_step = "S2_manual"
     state.history.append({"at": rs._now(), "status": "resumed", "step": "S2_manual",

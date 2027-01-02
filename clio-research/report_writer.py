@@ -649,6 +649,24 @@ def _saved_response(run_dir: Path, version: int, model: str) -> ClaudeResult | N
     return ClaudeResult("ok", text=text, model=model, message="sparat svar återanvänt")
 
 
+def _previous_answer(run_dir: Path, previous: int) -> tuple[str, dict]:
+    """(rapport, register) för utkastet som revideras: ur 02_response_v<k>.txt, och för ett
+    manuellt reviderat utkast (inget modellsvar) ur utkastet utan de delar koden skriver."""
+    response = run_dir / f"02_response_v{previous}.txt"
+    if response.exists():
+        raw = response.read_text(encoding="utf-8")
+        try:
+            report, register, _, _ = parse_response(raw)
+            return report, register
+        except ResponseError:
+            return raw, {}
+    report, _ = strip_code_sections((run_dir / f"02_draft_v{previous}.md").read_text(encoding="utf-8"))
+    report = re.sub(r"(?m)^Datum: .*Nivå: .*\n", "", report)
+    claims_path = run_dir / f"02_claims_v{previous}.json"
+    register = json.loads(claims_path.read_text(encoding="utf-8")) if claims_path.exists() else {}
+    return report, {k: register.get(k) or [] for k in ("claims", "sources_used", "unused")}
+
+
 def analyse(run_dir: Path, protocol: dict, runner: Callable = run_claude, version: int = 1,
             sources: list[dict] | None = None, prompts: dict | None = None,
             today: str | None = None, embed_fn="default") -> Draft:
@@ -681,11 +699,7 @@ def revise(run_dir: Path, protocol: dict, requirements: list[str], previous: int
     filtered = load_filtered(run_dir)
     today = today or date.today().isoformat()
     model = MODEL_BY_LEVEL[view["level"]]
-    raw = (run_dir / f"02_response_v{previous}.txt").read_text(encoding="utf-8")
-    try:
-        prev_report, prev_register, _, _ = parse_response(raw)
-    except ResponseError:
-        prev_report, prev_register = raw, {}
+    prev_report, prev_register = _previous_answer(run_dir, previous)
     focus = revision_focus(sources, prev_report, prev_register, requirements, run_dir)
     selections = select_texts(run_dir, view, [s for s in sources if s["n"] in focus], embed_fn,
                               budget=REVISION_TEXT_BUDGET, cache_name=REVISION_CACHE)

@@ -66,6 +66,7 @@ class RunState:
     review_round: int = 0            # revisioner efter S3a/S3b
     counter_done: bool = False       # motbevisvarvet (B15) kört
     manual_draft: int | None = None  # version som en människa reviderat (--manual-draft)
+    forced: bool = False             # --resume --force: ett extra revisionsvarv om det behövs
     paused_step: str | None = None
     started: str = field(default_factory=lambda: _now())
     updated: str = field(default_factory=lambda: _now())

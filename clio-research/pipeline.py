@@ -34,7 +34,7 @@ from typing import Callable
 import run_state as rs
 from claude_runner import AUTH_PREFIX
 from contact import redact
-from run_control import log_line
+from run_control import _mark_method, log_line
 
 EXIT_OK, EXIT_PROTOCOL, EXIT_PAUSED, EXIT_HUMAN = 0, 2, 3, 4
 REVIEW_ROUNDS_BY_LEVEL = {"snabb": 0, "standard": 1, "delbar": 2}
@@ -197,12 +197,22 @@ def _write_draft(ctx: RunContext, revising: bool):
     return ctx.steps.analyse(ctx.run_dir, ctx.protocol, runner=ctx.steps.runner, version=1)
 
 
+def _mark_manual_base(draft, manual_version: int) -> None:
+    """Revisionen skriver om Metod; behåll uppgiften att en människa reviderat underlaget."""
+    line = (f"- Manuell revision: version {manual_version} är reviderad av en människa; "
+            f"version {draft.version} är en automatisk revision av den.")
+    draft.markdown = _mark_method(draft.markdown, line)
+    draft.md_path.write_text(draft.markdown, encoding="utf-8")
+
+
 def step_analyse(ctx: RunContext) -> rs.RunState | None:
     state = ctx.state
     revising = state.draft_version > 0
     rs.set_status(state, "revising" if revising else "analysing", "S2_analyse")
     ctx.save()
     draft = _write_draft(ctx, revising)
+    if revising and state.manual_draft and draft.version > state.manual_draft and draft.ok:
+        _mark_manual_base(draft, state.manual_draft)
     ctx.record(f"S2_analyse/v{draft.version}", draft.result)
     result = draft.result
     if result is not None and result.status == "limit":
@@ -230,24 +240,27 @@ def step_analyse(ctx: RunContext) -> rs.RunState | None:
 
 def _send_back(ctx: RunContext, requirements: list[str], why: str) -> rs.RunState | None:
     """Tillbaka till S2 med en kravlista ur S3, eller needs_human när varven är slut.
-    Ett manuellt reviderat utkast revideras aldrig automatiskt."""
+    Ett manuellt reviderat utkast revideras aldrig automatiskt. Efter --resume --force
+    (state.forced) medges ett revisionsvarv utöver båda begränsningarna."""
     state = ctx.state
     version = state.draft_version
-    if state.manual_draft == version:
+    if state.manual_draft == version and not state.forced:
         _requirements_file(ctx.run_dir, version).write_text(json.dumps(
             {"version": version, "from": why, "manual": True, "requirements": requirements},
             ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         return ctx.stop("needs_human", f"{why} i det manuellt reviderade utkastet v{version} "
                                        f"({len(requirements)} krav); ingen automatisk revision")
-    if state.review_round >= ctx.max_review_rounds:
+    if state.review_round >= ctx.max_review_rounds and not state.forced:
         return ctx.stop("needs_human", f"{why} i utkast v{version} efter {state.review_round} granskningsvarv")
     _requirements_file(ctx.run_dir, version).write_text(json.dumps(
         {"version": version, "from": why, "requirements": requirements}, ensure_ascii=False, indent=2) + "\n",
         encoding="utf-8")
+    forced = " med --force" if state.forced else ""
+    state.forced = False                           # gäller ett varv
     state.review_round += 1
     state.revision_round = 0                       # rapportkontrollens varv räknas per granskningsvarv
     ctx.log(f"{why}: utkast v{version} tillbaka till S2 (granskningsvarv {state.review_round} "
-            f"av {ctx.max_review_rounds}, {len(requirements)} krav)")
+            f"av {ctx.max_review_rounds}{forced}, {len(requirements)} krav)")
     rs.set_status(state, "revising", "S2_analyse", note=why)
     ctx.save()
     return None
@@ -347,7 +360,9 @@ def step_review(ctx: RunContext) -> rs.RunState | None:
     if review.status != "ok":
         return ctx.stop("needs_human", f"granskningen misslyckades: {review.message}")
     ctx.log(f"S3b granskning v{version}: {review.verdict}, MÅSTE {len(review.must)}, BÖR {len(review.should)}"
-            + (f", läste bortfiltrerade {review.read_filtered}" if review.read_filtered else ""))
+            + (f", läste bortfiltrerade {review.read_filtered}" if review.read_filtered else "")
+            + (f", låsta mot v{review.locked_to} ({review.degraded} MÅSTE nedgraderade)"
+               if review.locked_to is not None else ""))
     if review.verdict == "FAIL":
         return ctx.stop("needs_human", f"granskaren underkände utkast v{version} (FAIL): {review.summary}")
     if review.verdict == "REVISE":

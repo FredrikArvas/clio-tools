@@ -66,7 +66,8 @@ LIMIT_PATTERN = re.compile(
 # krediten. Flödet pausar som vid gränsträff (kontrollpunkt, --resume), men med status paused_auth.
 AUTH_PATTERN = re.compile(
     r"login reached its time limit|cannot be renewed|credit balance is too low|invalid api key"
-    r"|not logged in|please run /login|oauth token (?:has )?(?:expired|revoked)|authentication_error"
+    r"|not logged in|please run /login|authentication_error"
+    r"|(?:oauth|access|refresh) token (?:(?:has|was)(?: been)? )?(?:expired|revoked)"
     r"|failed to authenticate"
     r"|token has expired|401 unauthorized",
     re.IGNORECASE,

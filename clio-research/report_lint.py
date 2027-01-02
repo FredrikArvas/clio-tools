@@ -84,6 +84,8 @@ _TOKENS_RE = re.compile(r"\btokens?\s*:\s*~?\d", re.IGNORECASE)
 _BAD_CELL_RE = re.compile(r"^(none|null|nan|\?+|okänd titel|okänd upphovsman)$", re.IGNORECASE)
 _BAD_REF_RE = re.compile(r"\bNone\b|\bnull\b|Okänd titel|Okänd upphovsman|(?<!\S)\?(?!\S)")
 _CONVERGENCE_RE = re.compile(r"konvergen|flera länder|olika länder|oberoende länder", re.IGNORECASE)
+_TABLE_SEP_RE = re.compile(r"^\|?[\s:]*-{2,}[\s|:-]*$")
+_STANCE_CELL_RE = re.compile(r"^\**ställningstagande\**\s*:\s*\**(?:stödjer|neutral|avvisar)", re.IGNORECASE)
 _ELLIPSIS_RE = re.compile(r"\s*(?:\[\s*(?:…|\.\.\.)\s*\]|\(\s*(?:…|\.\.\.)\s*\)|…|\.\.\.)\s*")
 
 
@@ -515,6 +517,21 @@ def check_quotes(body: list[Section], out: list[Finding]) -> None:
                     seen.setdefault(q, no)
 
 
+def _stance_line(body: list[tuple[int, str]]) -> int | None:
+    """Första tabellraden med ett ställningstagande: en kolumnrubrik (raden före |---|) eller
+    en cell med ett ställningsvärde. Källtitlar med ordet i datarader räknas inte."""
+    for i, (no, text) in enumerate(body):
+        row = text.strip()
+        if not row.startswith("|"):
+            continue
+        header = i + 1 < len(body) and _TABLE_SEP_RE.match(body[i + 1][1].strip())
+        if header and re.search(r"ställningstagande", row, re.IGNORECASE):
+            return no
+        if any(_STANCE_CELL_RE.match(c.strip()) for c in row.strip("|").split("|")):
+            return no
+    return None
+
+
 def check_wording(sections: list[Section], body: list[Section], level: str,
                   has_hypothesis: bool | None, out: list[Finding], skipped: list[str]) -> None:
     """R13 negativa slutsatser, R14 emojier och token-räkning, R15 ställningstagande utan
@@ -534,8 +551,7 @@ def check_wording(sections: list[Section], body: list[Section], level: str,
         skipped.append("R15 stallningstagande: okänt om protokollet har en hypotes.")
     elif not has_hypothesis:
         for s in sections:
-            hit = next((no for no, t in s.body if t.strip().startswith("|")
-                        and re.search(r"ställningstagande", t, re.IGNORECASE)), None)
+            hit = _stance_line(s.body)
             if hit or re.search(r"ställningstagande", s.title, re.IGNORECASE):
                 out.append(Finding(MUST, "R15 stallningstagande", _place(s, hit),
                                    "Protokollet har ingen hypotes. Ersätt ställningstagandet med "

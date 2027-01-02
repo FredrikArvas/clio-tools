@@ -157,7 +157,8 @@ register_rule:
 
 revision_task: |
   Föregående utkast (version {previous}) underkändes. Skriv om hela rapporten och hela
-  registret så att varje krav nedan är åtgärdat. Behåll det som inte berörs. Svara i samma
+  registret så att varje krav nedan är åtgärdat. Behåll det som inte berörs: meningar som
+  inget krav rör ska stå kvar ordagrant, eftersom ändrad text granskas på nytt. Svara i samma
   format som tidigare. Avsnitt märkta "granskarens utdrag" är de avsnitt granskaren läste
   ur källan; pröva kraven mot dem.
 

@@ -13,6 +13,9 @@ Granskaren ser (PLAN avsnitt 4.2 och 11):
       att avsnittet med citatet kommer med)
 aldrig analytikerns resonemang.
 
+Från den andra granskningen är kraven låsta (review_lock.py): granskaren får sina förra
+MÅSTE och vad som ändrats, och MÅSTE som gäller något annat degraderas till BÖR.
+
 B11 steg 2: granskaren kan be om hela texten för högst fem bortfiltrerade källor
 ("read_filtered"); då görs ett andra anrop med texterna innan verdiktet.
 
@@ -20,6 +23,9 @@ Verdikt: PASS (inga MÅSTE), REVISE (MÅSTE finns), FAIL (→ needs_human). Ett 
 behandlas som REVISE. Ogiltigt svar → ett nytt försök, sedan status error.
 
 Filer: 03_review_v<k>.md (läsbar), 03_review_v<k>.json, 03_review_response_v<k>_<n>.txt.
+Omgranskas samma utkast sparas den tidigare som 03_review_v<k>_fore<n>.json/.md.
+
+CLIO_RESEARCH_REVIEW_MODEL byter granskarens modell (standard MODEL_REVIEWER).
 """
 
 from __future__ import annotations
@@ -41,6 +47,7 @@ import passage_selector as ps  # noqa: E402
 import read_scope as rsc  # noqa: E402
 import report_lint as rl  # noqa: E402
 import report_writer as rw  # noqa: E402
+import review_lock as lock  # noqa: E402
 import source_model as sm  # noqa: E402
 from claude_runner import MODEL_REVIEWER, STATUS_LIMIT, ClaudeResult, run_claude  # noqa: E402
 from contact import redact  # noqa: E402
@@ -49,6 +56,7 @@ __version__ = "1.0.0"
 
 PROMPTS_S3 = Path(__file__).parent / "config" / "prompts_s3.yaml"
 ROLE = "reviewer"
+MODEL_ENV = "CLIO_RESEARCH_REVIEW_MODEL"
 MAX_TURNS = 30
 VERDICTS = ("PASS", "REVISE", "FAIL")
 LEVELS = (rl.MUST, rl.SHOULD)
@@ -76,6 +84,8 @@ class Review:
     include_sources: list[int] = field(default_factory=list)
     read_filtered: list[int] = field(default_factory=list)
     message: str = ""
+    locked_to: int | None = None                  # utkastet vars granskning kraven är låsta mot
+    degraded: int = 0                             # MÅSTE som blev BÖR enligt låsningen
     calls: list[tuple[str, ClaudeResult]] = field(default_factory=list)
 
     @property
@@ -94,12 +104,16 @@ class Review:
         return {"version": self.version, "verdict": self.verdict, "summary": self.summary,
                 "must": len(self.must), "should": len(self.should), "requirements": self.requirements,
                 "claims_checked": self.claims_checked, "include_sources": self.include_sources,
-                "read_filtered": self.read_filtered}
+                "read_filtered": self.read_filtered, "locked_to": self.locked_to,
+                "degraded": self.degraded}
 
     def to_markdown(self) -> str:
         lines = [f"# Granskning, utkast {self.version}", "",
                  f"Verdikt: **{self.verdict}**. MÅSTE: {len(self.must)}. BÖR: {len(self.should)}.", "",
                  "## Sammanfattning", "", self.summary or "(ingen)", ""]
+        if self.locked_to is not None:
+            lines += [f"Låsta krav mot granskningen av utkast {self.locked_to}: {self.degraded} MÅSTE "
+                      "nedgraderade till BÖR.", ""]
         for title, items in (("MÅSTE", self.must), ("BÖR", self.should)):
             lines += [f"## {title}", ""]
             if not items:
@@ -154,8 +168,10 @@ def parse_review(text: str) -> dict:
         level = str(r.get("level") or "").strip().upper().replace("MASTE", "MÅSTE").replace("BOR", "BÖR")
         if level not in LEVELS:
             raise ReviewFormatError(f"krav {i + 1}: level måste vara MÅSTE eller BÖR")
-        reqs.append({"level": level, "point": r.get("point"), "place": r.get("place"),
-                     "text": " ".join(str(r["text"]).split())})
+        req = {"level": level, "point": r.get("point"), "place": r.get("place"),
+               "text": " ".join(str(r["text"]).split())}
+        req.update({k: r[k] for k in ("previous", "quote") if r.get(k) not in (None, "", "null")})
+        reqs.append(req)
     if verdict == "PASS" and any(r["level"] == rl.MUST for r in reqs):
         verdict = "REVISE"                       # MÅSTE går före verdiktet
     if verdict == "REVISE" and not any(r["level"] == rl.MUST for r in reqs):
@@ -273,7 +289,8 @@ def filtered_section(filtered: list[dict]) -> str:
 
 def build_prompt(protocol: dict, level: str, draft_md: str, claims: list, lint_should: list[str],
                  refcheck_md: str, filtered: list[dict], source_texts: str, round_no: int, max_rounds: int,
-                 counter_md: str | None, prompts: dict) -> tuple[str, str]:
+                 counter_md: str | None, prompts: dict,
+                 baseline: "lock.Baseline | None" = None) -> tuple[str, str]:
     criteria = protocol.get("review_criteria") or []
     extra = ("Protokollets egna granskningskriterier:\n" + "\n".join(f"- {c}" for c in criteria)) if criteria else ""
     task = prompts["review_task"].format(level=level, round=round_no, max_rounds=max_rounds,
@@ -290,6 +307,8 @@ def build_prompt(protocol: dict, level: str, draft_md: str, claims: list, lint_s
         parts.append("## Motbevisvarvet (B15)\n\n" + counter_md.strip())
     parts += ["## Bortfiltrerade källor (steg 1)\n\n" + filtered_section(filtered),
               "## Källtexter för citerade källor\n\n" + source_texts]
+    if baseline is not None:
+        parts.append(lock.prompt_section(baseline, prompts["review_lock"]))
     return prompts["reviewer_system"].strip(), "\n\n".join(parts)
 
 
@@ -326,9 +345,10 @@ def review(run_dir: Path, protocol: dict, version: int, round_no: int, max_round
     selections = select_review_texts(run_dir, sources, numbers, claims, question, embed_fn=embed_fn)
     rsc.save_shown(run_dir, rsc.REVIEW_FILE, version, selections)
     analyst_scope = rsc.load_shown(run_dir, rsc.SHOWN_FILE, version)
+    baseline = lock.load_baseline(run_dir, version)
     system, user = build_prompt(protocol, level, draft_md, claims, lint_should, refcheck_md, filtered,
                                 source_text_section(sources, numbers, selections, new_numbers, analyst_scope),
-                                round_no, max_rounds, counter_md, prompts)
+                                round_no, max(round_no, max_rounds), counter_md, prompts, baseline)
 
     out = Review(version, "error")
     parsed = _ask(run_dir, version, 1, system, user, prompts, runner, out)
@@ -346,8 +366,14 @@ def review(run_dir: Path, protocol: dict, version: int, round_no: int, max_round
     out.status = "ok"
     out.verdict, out.summary = parsed["verdict"], parsed["summary"]
     out.requirements, out.claims_checked = parsed["requirements"], parsed["claims_checked"]
+    if baseline is not None:
+        out.locked_to = baseline.version
+        out.requirements, out.degraded = lock.enforce(out.requirements, baseline)
+        if out.verdict == "REVISE" and not out.must:
+            out.verdict = "PASS"
     known_filtered = {s.get("n") for s in filtered if s.get("n")}
     out.include_sources = [n for n in parsed["include_sources"] if n in known_filtered]
+    lock.archive(run_dir, version)
     (run_dir / f"03_review_v{version}.md").write_text(out.to_markdown(), encoding="utf-8")
     (run_dir / f"03_review_v{version}.json").write_text(json.dumps(out.to_dict(), ensure_ascii=False, indent=2)
                                                         + "\n", encoding="utf-8")
@@ -357,8 +383,9 @@ def review(run_dir: Path, protocol: dict, version: int, round_no: int, max_round
 def _ask(run_dir: Path, version: int, step: int, system: str, user: str, prompts: dict, runner: Callable,
          out: Review) -> dict | None:
     prompt = user
+    model = os.environ.get(MODEL_ENV, "").strip() or MODEL_REVIEWER
     for attempt in (1, 2):
-        reply = runner(ROLE, prompt, MODEL_REVIEWER, run_dir, system_prompt=system, max_turns=MAX_TURNS)
+        reply = runner(ROLE, prompt, model, run_dir, system_prompt=system, max_turns=MAX_TURNS)
         out.calls.append((f"S3b_review/v{version}.{step}.{attempt}", reply))
         (run_dir / f"03_review_response_v{version}_{step}_{attempt}.txt").write_text(reply.text or "",
                                                                                      encoding="utf-8")

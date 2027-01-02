@@ -495,7 +495,8 @@ def test_delbar_counter_review_revise_then_pass(env):
 def test_standard_review_revise_twice_needs_human(env):
     state, run_dir, protocol = start(env, "standard")
     runner = Runner(analyst=[tw.response(), tw.response()],
-                    reviewer=[review_json("REVISE", [MUST_REQ]), review_json("REVISE", [MUST_REQ])])
+                    reviewer=[review_json("REVISE", [MUST_REQ]),
+                              review_json("REVISE", [dict(MUST_REQ, previous="K1")])])
     notes = Notes()
     state = main.run_pipeline(state, run_dir, protocol, flow_steps(runner, notes))
     assert state.status == "needs_human" and main.exit_code(state) == 4
@@ -782,7 +783,8 @@ def test_core_normalize_tolerates_empty_lists():
 def _needs_human_after_rounds(env):
     state, run_dir, protocol = start(env, "standard")
     runner = Runner(analyst=[tw.response(), tw.response()],
-                    reviewer=[review_json("REVISE", [MUST_REQ]), review_json("REVISE", [MUST_REQ])])
+                    reviewer=[review_json("REVISE", [MUST_REQ]),
+                              review_json("REVISE", [dict(MUST_REQ, previous="K1")])])
     state = main.run_pipeline(state, run_dir, protocol, flow_steps(runner, Notes()))
     assert state.status == "needs_human" and state.draft_version == 2
     manual = run_dir.parent / "manual"
@@ -815,7 +817,7 @@ def test_manual_draft_pass_is_delivered_and_marked(env):
 
 def test_manual_draft_revise_goes_to_needs_human_without_revision(env):
     state, run_dir, manual = _needs_human_after_rounds(env)
-    runner = Runner(reviewer=[review_json("REVISE", [MUST_REQ])])
+    runner = Runner(reviewer=[review_json("REVISE", [dict(MUST_REQ, previous="K1")])])
     code = main.cmd_resume(state.run_id, force=True, steps=flow_steps(runner, Notes()),
                            manual_draft=str(manual / "v3.md"))             # registret från v2 kopieras
     state = rs.load_state(run_dir)

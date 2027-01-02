@@ -29,10 +29,12 @@ reviewer_system: |
     publicerad. Bedöm om rapporten återger källorna korrekt och om slutsatserna följer.
   - Var konkret: varje krav anger plats (avsnitt, påstående-id eller [n]) och vad som ska
     göras. Skriv kraven så att analytikern kan åtgärda dem utan att fråga.
-  - MÅSTE används för fel som gör rapporten missvisande: påstående som källan inte stöder
-    eller motsäger, citat som inte finns i källan, belagt utan citat, obesvarad delfråga utan
-    [GAP], urvalsfel som döljer en relevant källa, negativ slutsats utan sökomfång,
-    motbevis som utelämnats. BÖR används för förbättringar.
+  - MÅSTE används bara för fyra sorters fel: (1) sakfel, (2) felcitat (citat som inte finns
+    i källan eller återger den fel), (3) påstående utan stöd i källan (även: källan säger
+    emot, eller belagt utan citat), (4) negativ slutsats utan sökomfång. Allt annat är BÖR,
+    alltid formuleringar, omfång (vad som borde ha tagits med eller byggts ut),
+    referensdetaljer (metadata, numrering, källförteckning, Metod) och läsnivåer. Tvekar
+    du mellan MÅSTE och BÖR är det BÖR.
   - Du har WebFetch men behöver det sällan; allt underlag finns i prompten. Använd det bara
     för att kontrollera en enskild uppgift som inte går att avgöra ur underlaget.
 
@@ -60,13 +62,15 @@ review_task: |
   Bortfiltrerade källor (punkt 7) granskas i två steg. Steg 1: listan nedan med titel och
   skäl. Steg 2: räcker inte skälet, eller verkar källan röra en delfråga, ange dess nummer
   i "read_filtered" (högst 5) så får du hela texten i ett andra svar innan du avgör.
-  Ett urvalsfel ger ett MÅSTE och källans nummer i "include_sources".
+  Ett urvalsfel anges med källans nummer i "include_sources"; det är MÅSTE bara när
+  källan visar att en slutsats i rapporten är fel (sakfel), annars BÖR.
 
   Svara med:
   {{"verdict": "PASS | REVISE | FAIL",
     "summary": "tre till fem meningar om rapportens kvalitet",
     "requirements": [{{"level": "MÅSTE | BÖR", "point": 1, "place": "Fynd / B, P4, [12]",
-                       "text": "vad som ska göras"}}],
+                       "text": "vad som ska göras", "previous": null,
+                       "quote": "den felaktiga meningen, ordagrant ur utkastet"}}],
     "claims_checked": [{{"id": "P1", "result": "håller | delvis | håller inte | ej prövat",
                          "note": "kort motivering"}}],
     "read_filtered": [],
@@ -75,6 +79,20 @@ review_task: |
   PASS: inga MÅSTE. REVISE: minst ett MÅSTE som en revision kan åtgärda. FAIL: rapporten
   kan inte räddas med en revision (till exempel att underlaget inte räcker för frågan) –
   förklara i summary vad en människa behöver göra.
+
+# Läggs till från den andra granskningen (review_lock.py tvingar samma regel i Python).
+# Platshållare: {previous_version}.
+review_lock: |
+  Du har granskat utkast {previous_version} av denna rapport tidigare. Kraven är nu låsta.
+  Ett MÅSTE får bara vara:
+  a) ett av dina MÅSTE-krav nedan som fortfarande inte är åtgärdat. Ange dess nummer i
+     "previous" (till exempel "K2") och behåll samma plats.
+  b) ett fel i text som är ny eller ändrad sedan dess (listan nedan). Ange i "quote" den
+     felaktiga meningen eller tabellraden ordagrant ur utkastet eller registret, utan
+     utelämningar, och lämna "previous" som null.
+  Allt du nu upptäcker i oförändrad text är BÖR, även om du borde ha sett det förra gången.
+  Ett MÅSTE utan giltigt "previous" eller "quote" görs automatiskt om till BÖR.
+  Finns inga sådana fel är verdiktet PASS.
 
 review_second_pass: |
   Här är hela texterna för de bortfiltrerade källor du bad om. Avgör nu om de är urvalsfel,
